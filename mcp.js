@@ -11,7 +11,7 @@ const { version } = require('./package.json');
 
 const SUPPORTED = ['2025-06-18', '2025-03-26', '2024-11-05'];
 const INSTRUCTIONS = `${api.ABOUT}
-Find prices first (recent sold listings on eBay.de, the Cardmarket trend price), then call a tool. Use check_cards_batch for several cards at once. Each answer has a verdict, a one-line summary and the figures behind it.`;
+Find prices first (recent sold listings on eBay.de, the Cardmarket trend price), then call a tool. Compare only the same artwork, foil, language and grade (the card code alone is not enough), and pass on every warning in the answer. Use check_cards_batch for several cards at once, and make_card_report when the user wants an analysis, conclusion or price outlook for a card. Each answer has a verdict, a one-line summary and the figures behind it.`;
 
 const write = msg => process.stdout.write(JSON.stringify(msg) + '\n');
 const reply = (id, result) => write({ jsonrpc: '2.0', id, result });

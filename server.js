@@ -20,7 +20,8 @@ const LOCAL_NAMES = ['localhost', '127.0.0.1', '[::1]', '::1'];
 const FILES = {
   '/': ['index.html', 'text/html; charset=utf-8'],
   '/index.html': ['index.html', 'text/html; charset=utf-8'],
-  '/calc.js': ['calc.js', 'text/javascript; charset=utf-8']
+  '/calc.js': ['calc.js', 'text/javascript; charset=utf-8'],
+  '/report.js': ['report.js', 'text/javascript; charset=utf-8']
 };
 
 function send(res, status, body, type = 'application/json; charset=utf-8') {
@@ -77,8 +78,19 @@ function hostAllowed(req) {
   return LOCAL_NAMES.includes(h);
 }
 
+// Other websites open in your browser must not be able to save reports or change settings.
+function originAllowed(req) {
+  if (req.method === 'GET' || req.method === 'HEAD' || !req.headers.origin) return true;
+  try {
+    return new URL(req.headers.origin).host === req.headers.host;
+  } catch (e) {
+    return false;
+  }
+}
+
 async function handle(req, res) {
   if (!hostAllowed(req)) return send(res, 403, { error: 'Use http://127.0.0.1 or http://localhost' });
+  if (!originAllowed(req)) return send(res, 403, { error: 'Requests from other websites are not allowed' });
   const u = new URL(req.url, `http://${req.headers.host || HOST}`);
   const p = u.pathname.replace(/\/+$/, '') || '/';
   const m = req.method;
@@ -104,6 +116,17 @@ async function handle(req, res) {
   if (p === '/api/batch') {
     if (m !== 'POST') return send(res, 405, { error: 'Use POST with {"items": [...]}' });
     return send(res, 200, api.batch(await readBody(req)));
+  }
+
+  if (p === '/api/report') {
+    if (m !== 'POST') return send(res, 405, { error: 'Use POST with {"check": "hold", "card": {...}}' });
+    const body = await readBody(req);
+    return send(res, 200, api.report(body, body.save === true));
+  }
+  if (p === '/api/reports') return send(res, 200, { reports: api.listReports() });
+  if (p.startsWith('/reports/')) {
+    const page = api.readReport(p.slice('/reports/'.length));
+    return page ? send(res, 200, page, 'text/html; charset=utf-8') : send(res, 404, { error: 'No such report' });
   }
 
   const check = /^\/api\/(raw|slab|hold|grade)$/.exec(p);

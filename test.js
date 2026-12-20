@@ -12,6 +12,7 @@ const { spawn } = require('child_process');
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'card-calc-'));
 process.env.CARD_CALC_SETTINGS = path.join(tmp, 'settings.json');
+process.env.CARD_CALC_REPORTS = path.join(tmp, 'reports');
 const api = require('./api.js');
 const { createServer } = require('./server.js');
 
@@ -109,6 +110,101 @@ function rawGet(port, p, host) {
     assert.equal(api.evaluate('hold', { sales: [150], ask: 120, popular: true, rarity: 'sp' }).verdict, 'check');
     assert.equal(api.evaluate('hold', { sales: [150], ask: 120, popular: false, rarity: 'sr', sales30: 1, released: '2020-01' }).verdict, 'skip');
   });
+
+  console.log('\nPrice and risk checks');
+  const has = (r, re) => r.warnings.some(w => re.test(w));
+  await test('one very high sale is left out, a very low one is kept', () => {
+    const high = api.evaluate('slab', { sales: [300, 150, 150, 150, 150], ask: 120 });
+    near(high.average, 150, 'average');
+    assert.deepEqual(high.salesLeftOut, [300]);
+    assert.ok(has(high, /Left out €300/));
+    const low = api.evaluate('slab', { sales: [150, 50, 150, 150, 150], ask: 120 });
+    near(low.average, 130, 'average with low sale');
+    assert.ok(has(low, /far below/));
+    near(api.evaluate('slab', { sales: [300, 150, 150, 150, 150], ask: 120, settings: { outlierPct: 0 } }).average, 180, 'average with the check off');
+  });
+  await test('spikes and falls need two sales, and are warned about', () => {
+    assert.ok(has(api.evaluate('slab', { sales: [125, 125, 100, 100, 100], ask: 80 }), /after a spike/));
+    assert.ok(has(api.evaluate('slab', { sales: [75, 75, 100, 100, 100], ask: 60 }), /price is falling/));
+    assert.ok(!has(api.evaluate('slab', { sales: [125, 100, 100, 100, 100], ask: 80 }), /spike|falling/));
+    assert.ok(has(api.evaluate('raw', { trend: 30, ask: 22.5, avg30: 20 }), /50% above the 30-day average.*€15\.00/));
+  });
+  await test('price confidence: high, medium and low', () => {
+    const conf = x => api.evaluate('slab', { ask: 100, ...x }).priceConfidence;
+    assert.equal(conf({ sales: [148, 152, 155, 145, 150], sales30: 6 }), 'high');
+    assert.equal(conf({ sales: [148, 152, 155, 145, 150] }), 'medium');
+    assert.equal(conf({ sales: [148, 152, 155, 145, 150], sales30: 1 }), 'low');
+    assert.equal(conf({ sales: [150, 150], sales30: 9 }), 'low');
+  });
+  await test('fees lower what you can offer, import costs do not apply to them', () => {
+    const r = api.evaluate('slab', { sales: [100], ask: 60, ship: 4, fees: 5, outsideEU: true });
+    near(r.youPay, 85, 'youPay');
+    near(r.maxAsk, 56, 'maxAsk');
+    near(api.evaluate('slab', { sales: [100], ask: r.maxAsk, ship: 4, fees: 5, outsideEU: true }).youPay, r.maxPay, 'paying maxAsk');
+    near(api.evaluate('raw', { trend: 30, ask: 20, ship: 1, fees: 0.5 }).maxAsk, 21, 'raw maxAsk');
+  });
+  await test('supply, new sets and cards above the trading pot are warned about', () => {
+    const r = api.evaluate('slab', { sales: [400], ask: 200, sales30: 4, listed: 40, released: '2099-01' });
+    near(r.monthsOfSupply, 10, 'months of supply');
+    assert.ok(has(r, /10 months of supply/));
+    assert.ok(has(r, /less than 2 months/));
+    assert.ok(has(r, /trading pot/));
+    assert.ok(has(api.evaluate('slab', { sales: [100], ask: 70, sales30: 0, listed: 5 }), /5 for sale now but 0 sold/));
+  });
+  await test('a confirmed reprint fails the hold rules, a rumour only warns', () => {
+    const card = { sales: [150, 152, 148], ask: 115, ship: 5, sales30: 6, rarity: 'sp', popular: true, released: '2026-01' };
+    assert.equal(api.evaluate('hold', { ...card, reprint: 'confirmed' }).verdict, 'skip');
+    const rumour = api.evaluate('hold', { ...card, reprint: 'rumour' });
+    assert.equal(rumour.verdict, 'hold');
+    assert.ok(has(rumour, /rumour/));
+    assert.ok(has(api.evaluate('hold', card), /not checked/));
+    assert.throws(() => api.evaluate('hold', { ...card, reprint: 'maybe' }), /"reprint" must be one of/);
+  });
+  await test('grading: downside, base and upside cases', () => {
+    const r = api.evaluate('grade', { raw: 30, psa10: 110 });
+    assert.deepEqual(r.cases.map(c => c.case), ['down', 'base', 'up']);
+    near(r.cases[1].expectedProfit, r.expectedProfit, 'base case');
+    assert.ok(r.cases[0].expectedProfit < 0 && r.cases[2].expectedProfit > r.expectedProfit);
+    assert.ok(has(r, /Small safety margin/));
+    assert.ok(has(r, /only pays off with a 10/));
+  });
+  await test('grading must beat selling the card raw', () => {
+    const r = api.evaluate('grade', { raw: 30, psa10: 110, rawValue: 90 });
+    assert.ok(r.expectedProfit > 0 && r.vsSellingRawNow < 0);
+    assert.equal(r.verdict, 'dont_send');
+    assert.match(r.summary, /selling it raw now/);
+  });
+  await test('versions: scarce ones pass, promos need a look, normal art fails', () => {
+    const card = { sales: [150, 152, 148], ask: 115, ship: 5, sales30: 6, popular: true, released: '2026-01' };
+    const v = rarity => api.evaluate('hold', { ...card, rarity }).verdict;
+    for (const id of ['manga', 'gold', 'tr', 'sp', 'don', 'sa']) assert.equal(v(id), 'hold', id);
+    assert.equal(v('promo'), 'check');
+    for (const id of ['sec', 'sr', 'other']) assert.equal(v(id), 'skip', id);
+    assert.match(api.evaluate('hold', { ...card, rarity: 'sp' }).version.pullRate, /1 to 2 a case/);
+    assert.ok(has(api.evaluate('hold', { ...card, rarity: 'sa' }), /easiest scarce version/));
+  });
+  await test('cert check and warnings follow the grading company', () => {
+    const slab = grade => api.evaluate('slab', { sales: [150], ask: 100, grade });
+    assert.ok(has(slab('PSA 10'), /psacard\.com/));
+    assert.ok(has(slab('BGS 10 Black Label'), /beckett\.com/) && has(slab('BGS 10 Black Label'), /Never mix/));
+    assert.ok(!has(slab('PSA 10'), /fewer buyers/));
+    assert.ok(has(slab(''), /grading company's website/));
+  });
+  await test('PSA against Beckett: expected profit worked out by hand', () => {
+    const base = { raw: 30, psa10: 110, channel: 'person' };
+    const r = api.evaluate('grade', { ...base, bgs95: 80, bgs10: 200 });
+    near(r.beckett.gradingCost, 29.95, 'Beckett cost');
+    near(r.beckett.expectedProfit, 0.4 * 200 + 0.6 * 80 - 59.95, 'Beckett profit');
+    assert.equal(r.beckett.best, 'bgs');
+    assert.equal(r.verdict, api.evaluate('grade', base).verdict);
+    const black = { ...base, bgs95: 80, bgs10: 200, bgsBlack: 1000 };
+    near(api.evaluate('grade', black).beckett.expectedProfit, r.beckett.expectedProfit, 'Black Label without a chance');
+    near(api.evaluate('grade', { ...black, bgsChanceBlack: 5 }).beckett.expectedProfit, 0.05 * 1000 + 0.35 * 200 + 0.6 * 80 - 59.95, 'Black Label with a chance');
+    assert.equal(api.evaluate('grade', { ...base, bgs95: 40, bgs10: 60 }).beckett.best, 'psa');
+    assert.equal(api.evaluate('grade', { raw: 30, psa10: 60, bgs95: 35, bgs10: 50 }).beckett.best, 'raw');
+    assert.equal(api.evaluate('grade', base).beckett, null);
+    assert.throws(() => api.evaluate('grade', { ...base, bgs95: 80 }), /give both/);
+  });
   await test('bad input says what to fix', () => {
     assert.throws(() => api.evaluate('raw', { ask: 10 }), /"trend" is required/);
     assert.throws(() => api.evaluate('slab', { sales: 'abc', ask: 10 }), /sale must be a price/);
@@ -119,6 +215,61 @@ function rawGet(port, p, host) {
     assert.equal(r.count, 3);
     assert.equal(r.failed, 1);
     assert.equal(r.results[1].verdict, 'send');
+  });
+
+  console.log('\nReports');
+  const HOLD = { name: 'OP05-119 Luffy', grade: 'PSA 10', sales: [148, 152, 155, 145, 150], ask: 115, ship: 5, sales30: 6, rarity: 'sp', popular: true, released: '2026-01' };
+  await test('report: same verdict as the check, with evidence and sources', () => {
+    const r = api.report({ check: 'hold', card: HOLD });
+    assert.equal(r.word, 'Hold it');
+    assert.ok(r.for.length >= 5 && r.for.every(x => x.text && x.source));
+    assert.ok(r.open.some(x => /Reprint risk was not checked/.test(x.text)));
+    assert.equal(r.file, null);
+  });
+  await test('report names the hold rules that fail or are open', () => {
+    assert.match(api.report({ check: 'hold', card: { ...HOLD, sales30: 4 } }).headline, /fails 1 of your 5 hold rules: at least 5 sales/);
+    assert.match(api.report({ check: 'hold', card: { ...HOLD, released: '' } }).headline, /could not be checked: set has been out/);
+  });
+  await test('price lines: +106% once, double in 3 years, flat, −25% a year', () => {
+    const line = Object.fromEntries(api.report({ check: 'hold', card: HOLD }).chart.lines.map(l => [l.name, l.byYear.map(y => y.value)]));
+    near(line.Optimistic[0], 309, 'optimistic'); near(line.Optimistic[2], 309, 'optimistic stays flat');
+    near(line.Positive[2], 300, 'positive'); near(line.Flat[2], 150, 'flat'); near(line.Negative[2], 63.28, 'negative');
+  });
+  await test('break-even sale leaves exactly zero after fees', () => {
+    const s = api.settings();
+    for (const [check, card] of [['hold', HOLD], ['grade', { raw: 30, psa10: 110 }]]) {
+      const c = api.report({ check, card }).chart;
+      near(require('./calc.js').net(c.breakEvenSale, require('./calc.js').channel('auto', s), s), c.youPay, check, 0.02);
+    }
+    const c = api.report({ check: 'raw', card: { trend: 30, ask: 22.5 } }).chart;
+    near(c.breakEvenSale * 0.95, 22.5, 'raw', 0.02);
+  });
+  await test('chart is never longer than 3 years', () => {
+    assert.equal(api.report({ check: 'hold', card: { ...HOLD, years: 8 } }).chart.lines[0].byYear.length, 3);
+    assert.equal(api.report({ check: 'hold', card: { ...HOLD, years: 1 } }).chart.lines[0].byYear.length, 1);
+  });
+  await test('thin margins count against a card', () => {
+    const r = api.report({ check: 'slab', card: { sales: [150, 150, 150, 150, 150], ask: 140 } });
+    assert.ok(r.against.some(x => /no room for error/.test(x.text)));
+    assert.ok(r.against.some(x => /an hour of work/.test(x.text)));
+  });
+  await test('research is added with its source, bad research is refused', () => {
+    const r = api.report({ check: 'hold', card: HOLD, research: [{ side: 'against', text: 'Reprint announced.', source: 'Bandai', url: 'https://example.com/x' }], comment: 'Fine.' });
+    assert.ok(r.against.some(x => x.research && x.url === 'https://example.com/x'));
+    assert.throws(() => api.report({ check: 'hold', card: HOLD, research: [{ side: 'for', text: 'x', url: 'javascript:alert(1)' }] }), /must start with http/);
+    assert.throws(() => api.report({ check: 'hold', card: HOLD, research: [{ side: 'maybe', text: 'x' }] }), /side must be/);
+    assert.throws(() => api.report({ check: 'nope', card: {} }), /"check" must be/);
+  });
+  await test('saved page stands alone, escapes text and keeps older reports', () => {
+    const evil = { ...HOLD, name: '</script><img src=x onerror=alert(1)>' };
+    const a = api.report({ check: 'hold', card: evil }, true).file;
+    const b = api.report({ check: 'hold', card: evil }, true).file;
+    assert.notEqual(a, b);
+    assert.ok(a.startsWith(path.join(tmp, 'reports')));
+    const page = fs.readFileSync(a, 'utf8');
+    assert.ok(page.includes('Report.mount(') && !page.includes('<img src=x'));
+    assert.equal(api.listReports().length, 2);
+    assert.equal(api.readReport('../settings.json'), null);
   });
 
   console.log('\nREST API');
@@ -135,6 +286,7 @@ function rawGet(port, p, host) {
       const html = await (await fetch(base + '/')).text();
       assert.ok(html.includes('<title>One Piece card calculator</title>'));
       assert.equal((await fetch(base + '/calc.js')).status, 200);
+      assert.equal((await fetch(base + '/report.js')).status, 200);
     });
     await test('GET /api/raw with a comma decimal', async () => {
       const { status, body } = await json('/api/raw?trend=30&ask=22,50');
@@ -173,6 +325,19 @@ function rawGet(port, p, host) {
       const { body } = await json('/openapi.json');
       for (const p of ['/api/raw', '/api/slab', '/api/hold', '/api/grade', '/api/batch', '/api/settings']) assert.ok(body.paths[p], p);
     });
+    await test('POST /api/report saves a page that can be opened', async () => {
+      const { body } = await json('/api/report', { method: 'POST', body: { check: 'raw', card: { name: 'Test card', trend: 30, ask: 20 }, save: true } });
+      const name = path.basename(body.file);
+      assert.ok((await json('/api/reports')).body.reports.some(x => x.file === name));
+      assert.equal((await fetch(`${base}/reports/${name}`)).status, 200);
+      assert.equal((await fetch(`${base}/reports/..%2Fpackage.json`)).status, 404);
+    });
+    await test('refuses changes sent by other websites', async () => {
+      const res = await fetch(base + '/api/settings', { method: 'PATCH', headers: { Origin: 'https://evil.example' }, body: '{}' });
+      assert.equal(res.status, 403);
+      const own = await fetch(base + '/api/settings', { method: 'PATCH', headers: { Origin: base }, body: '{}' });
+      assert.equal(own.status, 200);
+    });
     await test('refuses requests for other host names', async () => {
       assert.equal(await rawGet(port, '/api', 'evil.example'), 403);
       assert.equal(await rawGet(port, '/api', `localhost:${port}`), 200);
@@ -189,7 +354,7 @@ function rawGet(port, p, host) {
       assert.equal(init.result.protocolVersion, '2025-06-18');
       mcp.notify('notifications/initialized');
       const names = (await mcp.call('tools/list', {})).result.tools.map(t => t.name);
-      assert.deepEqual(names, ['check_raw_card', 'check_slab_flip', 'check_slab_hold', 'check_grading', 'check_cards_batch', 'get_settings']);
+      assert.deepEqual(names, ['check_raw_card', 'check_slab_flip', 'check_slab_hold', 'check_grading', 'check_cards_batch', 'make_card_report', 'get_settings']);
     });
     await test('call check_raw_card', async () => {
       const r = (await mcp.call('tools/call', { name: 'check_raw_card', arguments: { trend: 30, ask: 22.5 } })).result;
@@ -212,6 +377,17 @@ function rawGet(port, p, host) {
     const out = require('child_process').execFileSync(process.execPath, [path.join(__dirname, 'setup-mcp.js')], { encoding: 'utf8' });
     assert.ok(out.includes(path.join(__dirname, 'mcp.js')), 'path to mcp.js');
     assert.ok(out.includes(process.execPath), 'path to node');
+  });
+  await test('the packed skill makes a report on its own', () => {
+    const run = (file, args, cwd) => require('child_process').execFileSync(process.execPath, [file, ...args], { encoding: 'utf8', cwd, env: { PATH: process.env.PATH } });
+    run(path.join(__dirname, 'setup-skill.js'), [], __dirname);
+    const away = path.join(tmp, 'skill');
+    fs.cpSync(path.join(__dirname, 'dist', 'one-piece-card-report'), away, { recursive: true });
+    fs.writeFileSync(path.join(tmp, 'in.json'), JSON.stringify({ check: 'hold', card: HOLD, research: [{ side: 'for', text: 'Found.', source: 'Site' }] }));
+    const r = JSON.parse(run(path.join(away, 'scripts', 'make_report.js'), [path.join(tmp, 'in.json'), path.join(tmp, 'out.html')], tmp));
+    assert.equal(r.word, 'Hold it');
+    assert.ok(fs.readFileSync(path.join(tmp, 'out.html'), 'utf8').includes('Found.'));
+    assert.ok(fs.existsSync(path.join(away, 'references', 'fields.md')));
   });
 
   console.log(`\nAll ${passed} checks passed.`);
