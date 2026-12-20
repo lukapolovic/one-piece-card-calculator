@@ -372,6 +372,43 @@ function rawGet(port, p, host) {
     mcp.close();
   }
 
+  await test('an unconfirmed price never gets a good verdict', () => {
+    const cards = [['raw', { trend: 30, ask: 20 }], ['slab', { sales: [150, 150, 150, 150, 150], ask: 100 }], ['hold', HOLD], ['grade', { raw: 73, psa10: 180 }]];
+    for (const [check, card] of cards) {
+      const sure = api.evaluate(check, card);
+      const unsure = api.evaluate(check, { ...card, unconfirmed: true });
+      assert.ok(['buy', 'hold', 'send'].includes(sure.verdict) && sure.priceConfirmed, check);
+      assert.equal(unsure.verdict, 'check_price', check);
+      assert.match(unsure.summary, /not confirmed/);
+      assert.match(unsure.warnings.join(' '), /not confirmed\. .*€\d/);
+      const r = api.report({ check, card: { ...card, unconfirmed: true } });
+      assert.equal(r.word, 'Check price');
+      assert.match(r.conclusion.find(x => /^Biggest concern/.test(x)), /not confirmed/);
+      assert.ok(r.numbers.some(([k]) => /not confirmed/.test(k)));
+    }
+    assert.equal(api.evaluate('raw', { trend: 30, ask: 29, unconfirmed: true }).verdict, 'pass');
+    assert.equal(api.evaluate('slab', { sales: [75, 75, 100, 100, 100], ask: 60, unconfirmed: true }).priceConfidence, 'low');
+  });
+  await test('the price an unconfirmed check asks for is exactly where the verdict turns', () => {
+    const need = r => Number(/really (?:below )?€([\d.]+)/.exec(r.warnings.find(x => /not confirmed\./.test(x)))[1]);
+    const raw = need(api.evaluate('raw', { trend: 30, ask: 20, unconfirmed: true }));
+    assert.equal(api.evaluate('raw', { trend: raw + 0.01, ask: 20 }).verdict, 'buy');
+    assert.equal(api.evaluate('raw', { trend: raw - 0.01, ask: 20 }).verdict, 'haggle');
+    const slab = need(api.evaluate('slab', { sales: [150], ask: 100, unconfirmed: true }));
+    assert.equal(api.evaluate('slab', { sales: [slab + 0.01], ask: 100 }).verdict, 'buy');
+    assert.equal(api.evaluate('slab', { sales: [slab - 0.01], ask: 100 }).verdict, 'haggle');
+    const ten = need(api.evaluate('grade', { raw: 73, psa10: 180, unconfirmed: true }));
+    assert.equal(api.evaluate('grade', { raw: 73, psa10: ten + 0.01 }).verdict, 'borderline');
+    assert.equal(api.evaluate('grade', { raw: 73, psa10: ten - 0.01 }).verdict, 'dont_send');
+  });
+  await test('biggest concern is the point that matters most, not the first one', () => {
+    const concern = (check, card, research) => api.report({ check, card, research }).conclusion.find(x => /^Biggest concern/.test(x));
+    const sanji = { sales: [119, 112, 85], ask: 95, ship: 5, rarity: 'sa', popular: true, released: '2024-03' };
+    assert.match(concern('hold', sanji), /sold in the last 30 days was not filled in/);
+    assert.match(concern('hold', { ...sanji, unconfirmed: true }), /not confirmed/);
+    assert.match(concern('hold', { ...sanji, reprint: 'confirmed', unconfirmed: true }), /reprint or restock is confirmed/);
+    assert.match(concern('hold', { ...HOLD, popular: false }), /Not marked as a popular character/);
+  });
   console.log('\nSetup');
   await test('setup-mcp finds the paths on this computer', () => {
     const out = require('child_process').execFileSync(process.execPath, [path.join(__dirname, 'setup-mcp.js')], { encoding: 'utf8' });
@@ -388,6 +425,10 @@ function rawGet(port, p, host) {
     assert.equal(r.word, 'Hold it');
     assert.ok(fs.readFileSync(path.join(tmp, 'out.html'), 'utf8').includes('Found.'));
     assert.ok(fs.existsSync(path.join(away, 'references', 'fields.md')));
+    const folder = path.join(tmp, 'own');
+    const own = () => JSON.parse(run(path.join(away, 'scripts', 'make_report.js'), [path.join(tmp, 'in.json'), folder], tmp)).file;
+    const [a, b] = [own(), own()];
+    assert.ok(a !== b && [a, b].every(f => path.dirname(f) === folder && /^[a-z0-9-]+\.html$/.test(path.basename(f)) && fs.existsSync(f)));
   });
 
   console.log(`\nAll ${passed} checks passed.`);

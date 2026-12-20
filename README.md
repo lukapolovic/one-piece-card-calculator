@@ -74,8 +74,9 @@ MCP tools, because it carries its own copy of the formulas.
 | Claude Code | `npm run setup:skill`, then start a new session |
 | Claude app (web, desktop, phone) | `npm run build:skill`, then upload `dist/one-piece-card-report.skill` where you manage your skills |
 
-Then ask, for example: *"Should I hold an OP05-119 Luffy alternate art PSA 10 for 115 EUR?"* Price sites block
-automated reading, so Claude asks you to paste the sold prices. It looks up release dates, reprints and news itself.
+Then ask, for example: *"Should I hold an OP05-119 Luffy alternate art PSA 10 for 115 EUR?"* Claude looks up raw card
+prices, release dates, reprints and news itself. The sites with sold prices of graded cards block automated reading, so it
+asks you to paste those.
 Run the command again after changing the calculator, so the skill uses the same rules.
 
 ### Example question for the tools
@@ -128,6 +129,10 @@ On Windows PowerShell, use `curl.exe` and put the JSON in a file: `curl.exe -X P
 | `slab` | `sales` (sold prices, most recent first; first five used), `ask` | `ship`, `fees`, `outsideEU`, `sales30` (sales in 30 days), `listed` (for sale now), `released` (`2026-08`), `reprint` (`none`, `rumour`, `confirmed`), `name`, `grade` |
 | `hold` | same as `slab` | `rarity` (see [Card versions](#card-versions)), `popular`, `psa9`, `years`, `saved`, `customRate` (% a year) |
 | `grade` | `raw`, `psa10` | `psa9`, `chance10` (%), `cost`, `channel` (`auto`, `person`, `de`, `abroad`, `biz`), `sendDate`, `rawValue` (what it sells for raw today), `sales30`, `listed`, `reprint`, `name`; for Beckett `bgs95` and `bgs10` together, plus `bgsChance10`, `bgsBlack`, `bgsChanceBlack`, `bgsCost` |
+
+Every check also takes `unconfirmed`. Set it to `true` when the price behind the check (`trend`, `sales` or `psa10`) is an
+estimate, an index figure or has no dates. A good verdict then becomes `check_price`, and the answer says what the price
+must really be.
 
 Every check also takes `settings`, which overrides settings for that call only, e.g. `{"account": "business"}`.
 

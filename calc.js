@@ -59,6 +59,17 @@
     return all.find(c => c.id === id) || all.find(c => c.id === mainChannel(s));
   }
 
+  // A price nobody has checked cannot carry a "yes". The verdict then waits, and `doubt` says
+  // what the price must really be.
+  const CHECK_PRICE = 'Check price';
+  function settle(i, r, doubt) {
+    r.doubt = i.unconfirmed ? doubt : '';
+    r.unsure = !!i.unconfirmed && r.verdict === 'yes';
+    if (r.unsure) r.verdict = 'maybe';
+    if (r.doubt) r.flags.unshift(r.doubt);
+    return r;
+  }
+
   // What you keep from one sale at `price` through channel `c`.
   function net(price, c, s) {
     if (!c.ship) return price;
@@ -87,7 +98,8 @@
   // What recent sales (newest first) say a card is worth, and how far to trust it.
   // A sale far above the rest is left out, because one high sale is not a market.
   // A sale far below is kept: it may be the new price, and keeping it is the careful choice.
-  function priceFrom(list, sales30, s) {
+  // `unconfirmed` prices have no known order and no proof of a sale, so they show no direction.
+  function priceFrom(list, sales30, s, unconfirmed) {
     const all = list.filter(x => x > 0);
     if (!all.length) return { value: 0, n: 0, low: 0, high: 0, dropped: [], lowSales: [], direction: null, confidence: 'low' };
     const mid = median(all);
@@ -101,14 +113,14 @@
     // Both of the newest two sales must have moved, so one odd sale does not count as a trend.
     let direction = null;
     let recent = null;
-    if (all.length >= 4) {
+    if (all.length >= 4 && !unconfirmed) {
       const older = median(all.slice(2));
       recent = mean(all.slice(0, 2));
       direction = Math.min(all[0], all[1]) > older * (1 + s.spikePct / 100) ? 'up'
         : Math.max(all[0], all[1]) < older * (1 - s.spikePct / 100) ? 'down' : 'flat';
     }
     const spread = (high - low) / value;
-    const confidence = used.length < 3 || spread > 0.6 || (sales30 != null && sales30 < s.sellSales) ? 'low'
+    const confidence = unconfirmed || used.length < 3 || spread > 0.6 || (sales30 != null && sales30 < s.sellSales) ? 'low'
       : used.length >= 5 && spread <= 0.3 && direction === 'flat' && sales30 != null && sales30 >= s.holdSales ? 'high'
         : 'medium';
     return {
@@ -200,14 +212,14 @@
     const since = i.release ? monthsBetween(i.release, today) : null;
     const flags = riskFlags({ reprint: i.reprint, since, potCost: cost }, s);
     if (spike) flags.unshift(`The trend price is ${Math.round((i.trend / i.avg30 - 1) * 100)}% above the 30-day average. If the spike fades, pay at most ${eur((i.avg30 * s.rawMaxPct) / 100)}.`);
-    return {
+    return settle(i, {
       cost, maxPay, maxAsk: maxPay - ship - fees, keep, profit, spike, flags,
       margin: i.trend ? profit / i.trend : 0,
       share: i.trend ? cost / i.trend : 0,
       breakEven: cost / (1 - s.cmFee / 100),
       inBand: i.trend >= s.rawLow && i.trend <= s.rawHigh,
       verdict: verdictFor(cost, maxPay)
-    };
+    }, `The trend price is not confirmed. This is only a buy if it is really ${eur((cost * 100) / s.rawMaxPct)} or more.`);
   }
 
   const importFactor = (i, s) => (i.outside ? 1 + s.importPct / 100 : 1);
@@ -216,7 +228,7 @@
 
   // Slab bought to resell at the average of its last sales.
   function slab(i, s, today) {
-    const price = priceFrom(i.sales, i.sales30, s);
+    const price = priceFrom(i.sales, i.sales30, s, i.unconfirmed);
     const { value, n } = price;
     const cost = landed(i, s);
     const pct = s.account === 'business' ? s.slabPctBusiness : s.slabPctPrivate;
@@ -230,7 +242,7 @@
     });
     const m = rows.find(r => r.main);
     const dropProfit = net(value * (1 - s.drop / 100), channel(main, s), s) - cost;
-    return {
+    return settle(i, {
       value, n, cost, pct, maxPay, maxAsk, rows, price,
       supply: supplyMonths(i.listed, i.sales30),
       flags: priceFlags(price, s).concat(riskFlags({ reprint: i.reprint, since, listed: i.listed, sales30: i.sales30, potCost: cost }, s), slabFlags(i.grade)),
@@ -238,7 +250,7 @@
       hourly: m.profit / (s.minutes / 60),
       slow: i.sales30 != null && i.sales30 < s.sellSales,
       verdict: verdictFor(cost, maxPay)
-    };
+    }, `The sold prices are not confirmed. This is only a buy if the average is really ${eur((cost * 100) / pct)} or more.`);
   }
 
   // Price lines for the future: at(years) is how many times today's price. What-ifs, not forecasts.
@@ -257,7 +269,7 @@
 
   // Slab bought to hold for up to `holdYears`.
   function hold(i, s, today) {
-    const price = priceFrom(i.sales, i.sales30, s);
+    const price = priceFrom(i.sales, i.sales30, s, i.unconfirmed);
     const { value, n } = price;
     const cost = landed(i, s);
     const since = i.release ? monthsBetween(i.release, today) : null;
@@ -286,13 +298,13 @@
       const keep = net(future, c, s);
       return Object.assign({ id: r.id, name: r.name, how: r.how }, { future, keep, profit: keep - cost, roi: cost ? (keep - cost) / cost : 0 });
     });
-    return {
+    return settle(i, {
       value, n, cost, checks, failed, unknown, pot, months, years, scen, since, price, flags, version: ver,
       supply: supplyMonths(i.listed, i.sales30),
       target: value * 2,
       nine: i.psa9 > 0 && value ? i.psa9 / value : null,
       verdict: failed ? 'no' : unknown ? 'maybe' : 'yes'
-    };
+    }, `The sold prices are not confirmed. You pay too much if the average is really below ${eur(cost)}.`);
   }
 
   const postPerCard = s => (s.postTo + s.postBack) / Math.max(1, s.batch);
@@ -354,7 +366,7 @@
     if (vsRaw <= 0) flags.unshift(`Selling it raw now leaves ${eur(-vsRaw)} more than grading it.`);
     if (profit > 0 && k9 < total) flags.push(`It only pays off with a 10: a 9 loses ${eur(total - k9)}. Judge centering, corners, edges and surface first.`);
     if (profit > 0 && cases[0].profit < 0) flags.push(`Small safety margin: you lose ${eur(-cases[0].profit)} in the downside case.`);
-    return {
+    return settle(i, {
       channel: c, cost, s9, total, ev, profit, p,
       margin: total ? profit / total : 0,
       breakEven, sendAbove,
@@ -363,7 +375,7 @@
       supply: supplyMonths(i.listed, i.sales30),
       // Grading must also beat selling the card raw today.
       verdict: vsRaw <= 0 ? 'no' : i.psa10 >= sendAbove ? 'yes' : i.psa10 >= breakEven ? 'maybe' : 'no'
-    };
+    }, `The PSA 10 price is not confirmed. Grading loses money if it is really below ${eur(breakEven)}, and reaches your ${s.target}% goal only above ${eur(sendAbove)}.`);
   }
 
   function addBusinessDays(d, n) {
@@ -386,7 +398,7 @@
     return [a, b];
   }
 
-  const Calc = { DEFAULTS, SCENARIOS, customScenario, monthsBetween, channels, mainChannel, channel, net, grossFor, raw, slab, hold, grade, gradeCost, bgsCost, readyWindow, priceFrom, monthlyPot, VERSIONS, version, grader, certCheck, SAME };
+  const Calc = { DEFAULTS, SCENARIOS, customScenario, monthsBetween, channels, mainChannel, channel, net, grossFor, raw, slab, hold, grade, gradeCost, bgsCost, readyWindow, priceFrom, monthlyPot, VERSIONS, version, grader, certCheck, SAME, CHECK_PRICE };
   root.Calc = Calc;
   if (typeof module !== 'undefined' && module.exports) module.exports = Calc;
 })(typeof window !== 'undefined' ? window : globalThis);

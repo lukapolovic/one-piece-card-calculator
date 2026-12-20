@@ -40,15 +40,26 @@ out, the more the report lists as open.
 
 ## 3. Get the prices, then research
 
-**Prices usually have to come from the user.** When this skill was written (December 2026), eBay's sold
-listings needed a sign-in, and Cardmarket and PriceCharting refused automated reading. Try a site once
-if you have a browser the user is signed in to. Otherwise ask straight away, with links filled in so it
-takes them a minute:
+**Start with TCGGraph**, which could be read without a sign-in in December 2026. The address is
+`https://tcggraph.com/cards/op_` + the code in small letters + the printing, for example
+`op_op06_118_p1` for OP06-118. No ending is the normal card, and `_p1`, `_p2` and so on are the other
+artworks. The page does not name the artwork, so check the picture, or check that its price fits that version. It
+gives:
+
+- Cardmarket trend, 30-day average and cheapest English copy in EUR: use them for `trend`, `avg30`,
+  `raw` and `rawValue`. They are real Cardmarket figures, so they count as confirmed.
+- What copies sold for on Cardmarket per day. All languages and conditions are mixed, so use it only as a finding.
+- A PSA 10 price in USD. That is an index, not a sale, so it counts as unconfirmed.
+
+**Sold prices of graded cards usually have to come from the user.** eBay's sold listings needed a
+sign-in, and Cardmarket and PriceCharting refused automated reading. Try a site once if you have a
+browser the user is signed in to. Otherwise ask straight away, with links filled in so it takes them a
+minute:
 
 > To make the report I need a few numbers. Please open these and paste what you see:
 > 1. [eBay.de sold listings](https://www.ebay.de/sch/i.html?_nkw=CARD+GRADE&LH_Sold=1&LH_Complete=1): the last five sold prices of exactly this version, newest first, and how many sold in the last 30 days
 > 2. the same search without "sold": how many are for sale now
-> 3. [Cardmarket](https://www.cardmarket.com/en/OnePiece/Products/Search?searchString=CODE): trend price and 30-day average (only for a raw card)
+> 3. [Cardmarket](https://www.cardmarket.com/en/OnePiece/Products/Search?searchString=CODE): trend price and 30-day average (only for a raw card, and only if TCGGraph did not have it)
 
 Pasting the page text or a screenshot is fine. Read the numbers from it, and drop sales of other
 versions, languages or grades.
@@ -62,14 +73,20 @@ versions, languages or grades.
 | How popular the character is | Official popularity polls, demand for the character's other cards | `popular` |
 | Anything new that touches this card | Ban list, new printings of the same card, coming sets | findings |
 
-Prices in search results are often undated, asking prices, or for another version. Use them to check that
-the pasted prices look sensible, never in `sales`, `psa10` or `trend`.
+**When there are no confirmed sales.** If the user cannot get the sold prices, or wants a first look
+anyway, you may use the best figure you found for exactly this version: a figure from the user's own
+notes, an index, or sold prices without dates. Then set `"unconfirmed": true`. A good verdict becomes
+"Check price", and the report says what the price must really be. Add an open finding that names where
+the figure came from. Without that mark the report would sound sure about a number nobody checked.
+
+Still never use asking prices, or a price that may belong to another version.
 
 Rules that keep the report honest:
 
-- **Sold prices only.** Asking prices are wishes. If you only find asking prices, leave the field out
-  and say so.
-- **Convert to EUR** and mention the rate and date in the finding.
+- **Sold prices first.** Asking prices are wishes. If asking prices are all you find, say so and do not
+  make a report that needs a sale price.
+- **Convert to EUR** with the rate of the day, for example from `https://api.frankfurter.dev/v1/latest?base=USD&symbols=EUR`
+  (European Central Bank rates), and mention the rate and date in the finding. Do not reuse a rate from an older report.
 - **Leave out what you did not find.** Never fill a field with a guess or an average from memory. A
   missing number becomes "still open" in the report, which is useful. An invented one ruins it.
 - **`reprint: "none"` means you looked** at Bandai's recent news and found nothing. If you did not,
@@ -92,8 +109,13 @@ what speaks for it. Do not repeat what the calculator already says from its own 
 folder:
 
 ```bash
-node scripts/make_report.js input.json report.html
+node scripts/make_report.js input.json FOLDER
 ```
+
+Give it a folder and it names the file itself and never replaces an older report. When you work in the calculator's
+own project (it has `calc.js` and `server.js`), use its `reports` folder: the app's Reports tab lists what
+is in there. The tab skips files with spaces or capital letters in the name, so do not rename them.
+Elsewhere, use the folder where this session keeps files for the user.
 
 ```json
 {
@@ -119,7 +141,8 @@ check next. Keep it in line with the verdict and promise no price.
 
 Hand over the HTML file in whatever way this session shows files. Then write a short answer:
 
-1. the verdict and the one reason that matters most
+1. the verdict and the one reason that matters most. For "Check price", say which price must be checked
+   and what it has to be
 2. the biggest concern
 3. where the price lines end after 3 years, and the break-even price
 4. what is still open and how to find it out

@@ -58,7 +58,10 @@
     const r = Calc[type](i, s, today);
     const usual = Calc.channel(Calc.mainChannel(s), s);
     const b = { for: [], against: [], open: [] };
-    const add = (side, text, source) => b[side].push({ text, source });
+    // `weight` says how much a point matters, to pick the biggest concern. Open points count only if they have one.
+    const add = (side, text, source, weight) => b[side].push({ text, source, weight: weight == null ? (side === 'against' ? 25 : 0) : weight });
+    const good = r.verdict === 'yes' || r.unsure;
+    const average = i.unconfirmed ? 'average of the prices given' : 'average of recent sales';
     const years = Math.min(3, Math.max(1, type === 'hold' && i.years ? i.years : 3));
     const slabLike = type === 'slab' || type === 'hold';
     let headline, chart, numbers, sell;
@@ -66,35 +69,37 @@
     /* facts that several checks share */
     const room = (value, breakEven) => {
       const left = 1 - breakEven / value;
-      if (left > 0 && left < 0.05) add('against', `Almost no room for error: you lose money once the price falls ${pct(left)}, with fees counted.`, MATHS);
+      if (left > 0 && left < 0.05) add('against', `Almost no room for error: you lose money once the price falls ${pct(left)}, with fees counted.`, MATHS, 30);
       else if (left > 0) add('for', `The price can fall ${pct(left)} before you lose money, with fees counted.`, MATHS);
-      else add('against', `The price must rise ${pct(breakEven / value - 1)} before you get your money back, with fees counted.`, MATHS);
+      else add('against', `The price must rise ${pct(breakEven / value - 1)} before you get your money back, with fees counted.`, MATHS, breakEven / value > 1.1 ? 60 : 20);
     };
     const demand = what => {
-      if (i.sales30 == null) add('open', `How many ${what} sold in the last 30 days was not filled in, so it is unclear how easily it sells.`, PLAN);
+      if (i.sales30 == null) add('open', `How many ${what} sold in the last 30 days was not filled in, so it is unclear how easily it sells.`, PLAN, type === 'hold' ? 75 : 40);
       else if (i.sales30 >= s.holdSales) add('for', `It sells often: ${i.sales30} sold in 30 days. Your plan asks for ${s.holdSales} to hold a card.`, PLAN);
-      else if (i.sales30 < s.sellSales) add('against', `Hard to sell: only ${i.sales30} sold in 30 days. Your plan avoids cards below ${s.sellSales}.`, PLAN);
-      else if (type === 'hold') add('against', `Only ${i.sales30} sold in 30 days. Your plan asks for at least ${s.holdSales}.`, PLAN);
+      else if (i.sales30 < s.sellSales) add('against', `Hard to sell: only ${i.sales30} sold in 30 days. Your plan avoids cards below ${s.sellSales}.`, PLAN, type === 'hold' ? 100 : 80);
+      else if (type === 'hold') add('against', `Only ${i.sales30} sold in 30 days. Your plan asks for at least ${s.holdSales}.`, PLAN, 100);
       else add('open', `Sells at a moderate pace: ${i.sales30} in 30 days.`, PLAN);
       if (r.supply == null) add('open', 'Competing supply was not checked: how many are for sale right now?', GUIDE);
-      else if (r.supply > s.supplyMonths) add('against', `${i.listed} are for sale against ${i.sales30} sold in 30 days${isFinite(r.supply) ? `, about ${Math.round(r.supply)} months of supply` : ''}. You may have to undercut.`, GUIDE);
+      else if (r.supply > s.supplyMonths) add('against', `${i.listed} are for sale against ${i.sales30} sold in 30 days${isFinite(r.supply) ? `, about ${Math.round(r.supply)} months of supply` : ''}. You may have to undercut.`, GUIDE, 55);
       else add('for', `Little competition: ${i.listed} for sale against ${i.sales30} sold in 30 days.`, GUIDE);
     };
     const reprint = () => {
       if (i.reprint === 'none') add('for', 'You looked for a reprint or restock and found none announced.', GUIDE);
-      else if (i.reprint === 'rumour') add('open', 'A reprint is rumoured but not official.', GUIDE);
-      else if (i.reprint === 'confirmed') add('against', 'A reprint or restock is confirmed. New supply can push the price down fast.', GUIDE);
-      else add('open', 'Reprint risk was not checked. It is the fastest way for a scarce card to lose value.', GUIDE);
+      else if (i.reprint === 'rumour') add('open', 'A reprint is rumoured but not official.', GUIDE, 65);
+      else if (i.reprint === 'confirmed') add('against', 'A reprint or restock is confirmed. New supply can push the price down fast.', GUIDE, 100);
+      else add('open', 'Reprint risk was not checked. It is the fastest way for a scarce card to lose value.', GUIDE, 28);
     };
     const setAge = since => {
-      if (since == null) add('open', 'When the set came out was not filled in.', PLAN);
+      if (since == null) add('open', 'When the set came out was not filled in.', PLAN, type === 'hold' ? 70 : 0);
       else if (since >= s.waitMonths) add('for', `The set has been out for ${since >= 24 ? `${Math.floor(since / 12)} years` : plural(Math.floor(since), 'month')}, past the launch swings.`, PLAN);
-      else add('against', `The set is newer than ${plural(s.waitMonths, 'month')}. Launch prices often still move sharply.`, PLAN);
+      else add('against', `The set is newer than ${plural(s.waitMonths, 'month')}. Launch prices often still move sharply.`, PLAN, type === 'hold' ? 100 : 50);
     };
     const since = i.release ? Calc.monthsBetween(i.release, today) : null;
     const pot = cost => {
-      if (cost > Calc.monthlyPot(s)) add('against', `It costs more than one month of your trading pot (${eur(Calc.monthlyPot(s))}).`, PLAN);
+      if (cost > Calc.monthlyPot(s)) add('against', `It costs more than one month of your trading pot (${eur(Calc.monthlyPot(s))}).`, PLAN, 40);
     };
+
+    if (r.doubt) add('open', r.doubt, MATHS, 90);
 
     if (slabLike) {
       const p = r.price;
@@ -102,27 +107,28 @@
       const under = 1 - r.cost / r.value;
       if (type === 'hold') {
         const v = r.version;
-        if (!v) add('open', 'The version was not chosen, so scarcity was not checked.', RARITY);
+        if (!v) add('open', 'The version was not chosen, so scarcity was not checked.', RARITY, 70);
         else if (v.scarce) add('for', `${v.name} counts as a scarce version${/\d/.test(v.rate) ? `, pulled ${v.rate}` : ''}.${v.id === 'sa' ? ' It is the easiest of the scarce versions to pull.' : ''}`, RARITY);
-        else if (v.scarce === false) add('against', `${v.name} is not a scarce version${v.rate ? ` (${v.rate})` : ''}. Your plan holds only scarce cards.`, RARITY);
-        else add('open', 'A promo can be common or very rare. Find out how this one was given out.', RARITY);
+        else if (v.scarce === false) add('against', `${v.name} is not a scarce version${v.rate ? ` (${v.rate})` : ''}. Your plan holds only scarce cards.`, RARITY, 100);
+        else add('open', 'A promo can be common or very rare. Find out how this one was given out.', RARITY, 70);
         if (i.popular) add('for', 'Popular character, as you marked it. Collector demand follows characters.', PLAN);
-        else add('against', 'Not marked as a popular character, which your plan asks for.', PLAN);
-        if (under >= 0) add('for', `You pay ${eur(r.cost)}, ${under < 0.005 ? 'the same as' : `${pct(under)} below`} the ${eur(r.value)} average of recent sales.`, PLAN);
-        else add('against', `You pay ${eur(r.cost)}, ${pct(under)} above the ${eur(r.value)} average of recent sales.`, PLAN);
+        else add('against', 'Not marked as a popular character, which your plan asks for.', PLAN, 100);
+        if (under >= 0) add('for', `You pay ${eur(r.cost)}, ${under < 0.005 ? 'the same as' : `${pct(under)} below`} the ${eur(r.value)} ${average}.`, PLAN);
+        else add('against', `You pay ${eur(r.cost)}, ${pct(under)} above the ${eur(r.value)} ${average}.`, PLAN, 100);
       } else {
         const rule = `${Math.round((r.cost / r.value) * 100)}% of the ${eur(r.value)} average. Your limit is ${r.pct}%.`;
-        add(r.verdict === 'yes' ? 'for' : 'against', `You pay ${eur(r.cost)}, ${rule}`, PLAN);
+        add(good ? 'for' : 'against', `You pay ${eur(r.cost)}, ${rule}`, PLAN, 100);
         add(r.hourly >= s.minHourly ? 'for' : 'against', `Sold at the average you make ${signed(r.profit)} via ${usual.short}, ${eur(r.hourly)} an hour of work${r.hourly < s.minHourly ? `. Your plan wants ${eur(s.minHourly)}` : ''}.`, PLAN);
       }
       room(r.value, breakEven);
       demand('of this card and grade');
       const span = `${plural(p.n, 'sale')} from ${eur(p.low)} to ${eur(p.high)}`;
-      if (p.confidence === 'high') add('for', `The price is well supported: ${span}.`, GUIDE);
-      else if (p.confidence === 'low') add('against', `The price is weakly supported: ${span}. Treat the average as a rough guess.`, GUIDE);
+      if (i.unconfirmed) add('open', `The average comes from ${span}.`, MATHS);
+      else if (p.confidence === 'high') add('for', `The price is well supported: ${span}.`, GUIDE);
+      else if (p.confidence === 'low') add('against', `The price is weakly supported: ${span}. Treat the average as a rough guess.`, GUIDE, 72);
       else add('open', `The price is fairly well supported, but not fully: ${span}.`, GUIDE);
-      if (p.direction === 'up') add('against', `The newest two sales are more than ${s.spikePct}% above the older ones. You may be buying after a spike.`, GUIDE);
-      if (p.direction === 'down') add('against', `The price is falling: the newest two sales average ${eur(p.recent)}.`, GUIDE);
+      if (p.direction === 'up') add('against', `The newest two sales are more than ${s.spikePct}% above the older ones. You may be buying after a spike.`, GUIDE, 65);
+      if (p.direction === 'down') add('against', `The price is falling: the newest two sales average ${eur(p.recent)}.`, GUIDE, 65);
       if (p.dropped.length) add('open', `${p.dropped.map(eur).join(', ')} was left out as unusually high. Check it was the same version.`, GUIDE);
       if (p.lowSales.length) add('open', `${p.lowSales.map(eur).join(', ')} is far below the other sales. Check it was the same version.`, GUIDE);
       setAge(since);
@@ -147,23 +153,23 @@
         headline = r.verdict === 'yes' ? `The price is inside your ${r.pct}% rule.` : `The price is above your ${r.pct}% rule.`;
         sell = [
           `Your plan for a flip is to sell soon, at about ${eur(r.value)}.`,
-          r.verdict === 'yes' ? `It stops being a buy above an asking price of ${eur(r.maxAsk)}.`
+          good ? `It stops being a buy above an asking price of ${eur(r.maxAsk)}.`
             : r.maxAsk > 0 ? `It becomes a buy at an asking price of ${eur(r.maxAsk)} or less.` : 'Postage and fees alone are too high for this rule.',
           `Below ${eur(breakEven)} you lose money.`
         ];
       }
-      numbers = [['You pay, all costs in', eur(r.cost)], ['Average now', eur(r.value)], ['Break-even sale', eur(breakEven)]];
+      numbers = [['You pay, all costs in', eur(r.cost)], [i.unconfirmed ? 'Average, not confirmed' : 'Average now', eur(r.value)], ['Break-even sale', eur(breakEven)]];
       chart = priceChart({ value: r.value, cost: r.cost, breakEven, keep: v => Calc.net(v, usual, s), years, custom: i.custom, label: `${i.grade || 'Slab'} price` });
     }
 
     if (type === 'raw') {
       const share = `${Math.round(r.share * 100)}% of the ${eur(i.trend)} trend price. Your limit is ${s.rawMaxPct}%.`;
-      add(r.verdict === 'yes' ? 'for' : 'against', `You pay ${eur(r.cost)}, ${share}`, PLAN);
+      add(good ? 'for' : 'against', `You pay ${eur(r.cost)}, ${share}`, PLAN, 100);
       add(r.margin >= 0.1 ? 'for' : 'against', `Sold at trend you make ${signed(r.profit)} and keep ${r.margin < 0 ? '−' : ''}${pct(r.margin)} of the sale. Your goal is 10%.`, PLAN);
       add(r.inBand ? 'for' : 'against', `At ${eur(i.trend)} it is ${r.inBand ? 'inside' : 'outside'} the €${s.rawLow} to €${s.rawHigh} band that sells fastest.`, PLAN);
       room(i.trend, r.breakEven);
       if (!(i.avg30 > 0)) add('open', 'The 30-day average was not filled in, so a price spike was not checked.', GUIDE);
-      else if (r.spike) add('against', `The trend is ${pct(i.trend / i.avg30 - 1)} above the 30-day average. You may be buying after a spike.`, GUIDE);
+      else if (r.spike) add('against', `The trend is ${pct(i.trend / i.avg30 - 1)} above the 30-day average. You may be buying after a spike.`, GUIDE, 65);
       else add('for', `The trend is in line with the 30-day average of ${eur(i.avg30)}, so there is no sign of a spike.`, GUIDE);
       setAge(since);
       reprint();
@@ -171,25 +177,25 @@
       headline = r.verdict === 'yes' ? `The price is inside your ${s.rawMaxPct}% rule.` : `The price is above your ${s.rawMaxPct}% rule.`;
       sell = [
         'Your plan trades raw cards and holds graded ones, so sell this soon. The chart shows what waiting could do.',
-        r.verdict === 'yes' ? `It stops being a buy above an asking price of ${eur(r.maxAsk)}.`
+        good ? `It stops being a buy above an asking price of ${eur(r.maxAsk)}.`
           : r.maxAsk > 0 ? `It becomes a buy at an asking price of ${eur(r.maxAsk)} or less.` : 'Postage and fees alone are too high for this rule.',
         `Below ${eur(r.breakEven)} you lose money.`
       ];
-      numbers = [['You pay, all costs in', eur(r.cost)], ['Trend price now', eur(i.trend)], ['Break-even sale', eur(r.breakEven)]];
+      numbers = [['You pay, all costs in', eur(r.cost)], [i.unconfirmed ? 'Trend, not confirmed' : 'Trend price now', eur(i.trend)], ['Break-even sale', eur(r.breakEven)]];
       chart = priceChart({ value: i.trend, cost: r.cost, breakEven: r.breakEven, keep: v => v * (1 - s.cmFee / 100), years, label: 'Raw card price' });
     }
 
     if (type === 'grade') {
       const breakEven = Calc.grossFor(r.total, r.channel, s);
-      add(r.profit > 0 ? 'for' : 'against', `Expected profit is ${signed(r.profit)}, ${r.margin < 0 ? '−' : ''}${pct(r.margin)} of all costs. Your goal is ${s.target}%.`, PLAN);
-      add(r.vsRaw > 0 ? 'for' : 'against', r.vsRaw > 0 ? `Grading brings ${eur(r.vsRaw)} more than selling it raw now.` : `Selling it raw now leaves ${eur(-r.vsRaw)} more than grading it.`, GUIDE);
-      add(r.cases[0].profit >= 0 ? 'for' : 'against', r.cases[0].profit >= 0 ? `Even the downside case makes ${signed(r.cases[0].profit)}.` : `The downside case loses ${eur(-r.cases[0].profit)}.`, GUIDE);
-      if (r.if9 < 0) add('against', `A 9 loses ${eur(-r.if9)}, and the chance of that is ${pct(1 - r.p)}.`, GUIDE);
+      add(r.profit > 0 ? 'for' : 'against', `Expected profit is ${signed(r.profit)}, ${r.margin < 0 ? '−' : ''}${pct(r.margin)} of all costs${i.unconfirmed ? `, if a PSA 10 really sells for ${eur(i.psa10)}` : ''}. Your goal is ${s.target}%.`, PLAN, 100);
+      add(r.vsRaw > 0 ? 'for' : 'against', r.vsRaw > 0 ? `Grading brings ${eur(r.vsRaw)} more than selling it raw now.` : `Selling it raw now leaves ${eur(-r.vsRaw)} more than grading it.`, GUIDE, 100);
+      add(r.cases[0].profit >= 0 ? 'for' : 'against', r.cases[0].profit >= 0 ? `Even the downside case makes ${signed(r.cases[0].profit)}.` : `The downside case loses ${eur(-r.cases[0].profit)}.`, GUIDE, 60);
+      if (r.if9 < 0) add('against', `A 9 loses ${eur(-r.if9)}, and the chance of that is ${pct(1 - r.p)}.`, GUIDE, 50);
       else add('for', `Even a 9 makes ${signed(r.if9)}.`, GUIDE);
       if (r.bgs) add('open', `Beckett's expected profit is ${signed(r.bgs.profit)} against ${signed(r.profit)} at PSA. Beckett slabs have fewer buyers.`, GRADERS);
       demand('PSA 10s');
       reprint();
-      add('against', 'Your money is locked for about five months while the card is at PSA.', PLAN);
+      add('against', 'Your money is locked for about five months while the card is at PSA.', PLAN, 10);
       headline = r.verdict === 'yes' ? `A PSA 10 sells above the ${eur(r.sendAbove)} you need.`
         : r.vsRaw <= 0 ? 'Selling it raw today is the better choice.'
           : r.verdict === 'maybe' ? `It should make money, but less than your ${s.target}% goal.` : `A PSA 10 sells below your ${eur(r.breakEven)} break-even.`;
@@ -198,22 +204,27 @@
         'Check centering, corners, edges and surface before you send it.',
         `If it gets a 10, you lose money below a sale price of ${eur(breakEven)}.`
       ];
-      numbers = [['Card and grading', eur(r.total)], ['PSA 10 sells for', eur(i.psa10)], ['Expected profit', signed(r.profit)]];
+      numbers = [['Card and grading', eur(r.total)], [i.unconfirmed ? 'PSA 10, not confirmed' : 'PSA 10 sells for', eur(i.psa10)], ['Expected profit', signed(r.profit)]];
       chart = priceChart({ value: i.psa10, cost: r.total, breakEven, keep: v => Calc.net(v, r.channel, s), years, label: 'PSA 10 price, if it gets a 10' });
     }
 
-    for (const n of extra.research || []) b[n.side].push({ text: n.text, source: n.source, url: n.url || '', research: true });
+    for (const n of extra.research || []) b[n.side].push({ text: n.text, source: n.source, url: n.url || '', research: true, weight: n.side === 'against' ? 45 : 0 });
 
     const last = chart.paths.map(p => p.years[p.years.length - 1].value);
+    if (r.unsure) headline = 'The numbers fit your plan, but the price behind them is not confirmed.';
+    else if (i.unconfirmed) headline += ' The price behind this is not confirmed either.';
+
+    const concern = b.against.concat(b.open).filter(x => x.weight > 0).sort((x, y) => y.weight - x.weight)[0];
+    for (const x of b.for.concat(b.against, b.open)) delete x.weight;
     const conclusion = [
       headline,
       b.for.length ? `In its favour: ${b.for.slice(0, 2).map(x => x.text).join(' ')}` : 'None of the checks speaks for it.',
-      b.against.length ? `Biggest concern: ${b.against[0].text}` : `No check speaks against it${b.open.length ? `, but ${plural(b.open.length, 'point')} ${b.open.length === 1 ? 'is' : 'are'} still open` : ''}.`,
+      concern ? `Biggest concern: ${concern.text}` : `No check speaks against it${b.open.length ? `, but ${plural(b.open.length, 'point')} ${b.open.length === 1 ? 'is' : 'are'} still open` : ''}.`,
       `${type === 'grade' ? 'If it gets a 10, the' : 'The'} price lines after ${plural(years, 'year')} run from ${eur0(Math.min(...last))} to ${eur0(Math.max(...last))}. You need ${eur0(chart.breakEven)} to get your money back.`
     ];
     return {
       format: 1, type, plan: TYPES[type], name: i.name || '', grade: slabLike ? i.grade || '' : '', created: ymd(today),
-      verdict: r.verdict, word: WORDS[type][r.verdict], headline, conclusion, comment: extra.comment || '',
+      verdict: r.verdict, word: r.unsure ? Calc.CHECK_PRICE : WORDS[type][r.verdict], headline, conclusion, comment: extra.comment || '',
       numbers, for: b.for, against: b.against, open: b.open, sell, chart,
       before: [Calc.SAME].concat(slabLike ? [Calc.certCheck(i.grade)] : [])
     };

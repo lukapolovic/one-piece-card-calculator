@@ -209,6 +209,7 @@ function resetSettings() {
 
 const count = (input, key) => num(input, key, { def: null, max: 1000000 });
 const reprint = input => oneOf(input, 'reprint', ['none', 'rumour', 'confirmed'], '');
+const unconfirmed = input => bool(input, 'unconfirmed');
 const VERSION_IDS = Calc.VERSIONS.map(v => v.id);
 // How far to trust the average, for the answer.
 const priceInfo = r => ({
@@ -225,6 +226,10 @@ const VERDICTS = {
   grade: { yes: ['send', 'Send it'], maybe: ['borderline', 'Borderline'], no: ['dont_send', "Don't send"] }
 };
 
+// [verdict, label, is it good news?]. A good verdict on an unconfirmed price has to wait.
+const judge = (type, r) => (r.unsure ? ['check_price', Calc.CHECK_PRICE, true] : [...VERDICTS[type][r.verdict], r.verdict === 'yes']);
+const waits = r => (r.unsure ? ' The price is not confirmed, so check it before you pay.' : '');
+
 function rawInput(input) {
   return {
     name: text(input, 'name'),
@@ -234,23 +239,24 @@ function rawInput(input) {
     fees: num(input, 'fees', { def: 0 }),
     avg30: num(input, 'avg30', { def: 0 }),
     release: date(input, 'released'),
-    reprint: reprint(input)
+    reprint: reprint(input),
+    unconfirmed: unconfirmed(input)
   };
 }
 
 function raw(input, s) {
   const i = rawInput(input);
   const r = Calc.raw(i, s, today());
-  const [verdict, label] = VERDICTS.raw[r.verdict];
+  const [verdict, label, good] = judge('raw', r);
   const warnings = [];
   if (!r.inBand) warnings.push(`Trend price is outside the ${s.rawLow}–${s.rawHigh} EUR band that sells fastest.`);
   if (r.margin < 0.1) warnings.push('You would keep less than 10% of the sale price, the goal in your plan.');
   warnings.push(...r.flags, Calc.SAME);
-  const summary = verdict === 'buy'
+  const summary = good
     ? `${label}: you pay ${eur(r.cost)}, ${pct(r.share)} of trend, inside the ${s.rawMaxPct}% rule. Profit ${signed(r.profit)} if it sells at trend.`
     : `${label}: pay at most ${eur(r.maxPay)} (${s.rawMaxPct}% of trend), ${offer(r.maxAsk, i, 'so offer')}. At the asking price the profit would be ${signed(r.profit)}.`;
   return {
-    type: 'raw', name: i.name || null, verdict, label, summary,
+    type: 'raw', name: i.name || null, verdict, label, summary: summary + waits(r), priceConfirmed: !i.unconfirmed,
     maxPay: r2(r.maxPay), maxAsk: r2(r.maxAsk), youPay: r2(r.cost), shareOfTrendPct: r1(r.share * 100),
     profit: r2(r.profit), keepPct: r1(r.margin * 100), breakEvenSale: r2(r.breakEven), inFastBand: r.inBand,
     warnings
@@ -271,7 +277,8 @@ function slabInput(input) {
     sales30: count(input, 'sales30'),
     listed: count(input, 'listed'),
     release: date(input, 'released'),
-    reprint: reprint(input)
+    reprint: reprint(input),
+    unconfirmed: unconfirmed(input)
   };
 }
 // The highest asking price that still fits the rule. Postage and fees alone can already be too much.
@@ -285,7 +292,7 @@ function slab(input, s) {
   const i = slabInput(input);
   const r = Calc.slab(i, s, today());
   const usual = Calc.channel(Calc.mainChannel(s), s);
-  const [verdict, label] = VERDICTS.slab[r.verdict];
+  const [verdict, label, good] = judge('slab', r);
   const warnings = [];
   if (i.sales.length < 5) warnings.push(`Only ${i.sales.length} sale${i.sales.length === 1 ? '' : 's'} given. The rule uses the last five.`);
   if (i.all.length > 5) warnings.push('Only the first five sales were used (most recent first).');
@@ -295,11 +302,11 @@ function slab(input, s) {
   if (r.hourly < s.minHourly) warnings.push(`Under ${eur(s.minHourly)} an hour of work.`);
   warnings.push(...r.flags, Calc.SAME);
   warnings.push(Calc.certCheck(i.grade));
-  const summary = verdict === 'buy'
+  const summary = good
     ? `${label}: you pay ${eur(r.cost)}, at most ${eur(r.maxPay)} allowed (${r.pct}% of the ${eur(r.value)} average). Profit ${signed(r.profit)} via ${usual.short}.`
     : `${label}: pay at most ${eur(r.maxPay)} (${r.pct}% of the ${eur(r.value)} average), ${offer(r.maxAsk, i, 'so the asking price must come down to')}. At this price the profit would be ${signed(r.profit)} via ${usual.short}.`;
   return {
-    type: 'slab', name: fullName(i), verdict, label, summary,
+    type: 'slab', name: fullName(i), verdict, label, summary: summary + waits(r), priceConfirmed: !i.unconfirmed,
     average: r2(r.value), salesUsed: r.n, ...priceInfo(r), youPay: r2(r.cost), maxPay: r2(r.maxPay), maxPct: r.pct, maxAsk: r2(r.maxAsk),
     usualChannel: usual.name, profit: r2(r.profit), keepPct: r1(r.margin * 100),
     priceFallPct: s.drop, profitIfPriceFalls: r2(r.dropProfit), perHour: r2(r.hourly),
@@ -322,12 +329,12 @@ function holdInput(input, s) {
 function hold(input, s) {
   const i = holdInput(input, s);
   const r = Calc.hold(i, s, today());
-  const [verdict, label] = VERDICTS.hold[r.verdict];
+  const [verdict, label, good] = judge('hold', r);
   const sellBy = today();
   sellBy.setFullYear(sellBy.getFullYear() + r.years);
   const failed = r.checks.filter(c => c.ok === false).map(c => c.label);
   const open = r.checks.filter(c => c.ok == null).map(c => c.label);
-  const summary = verdict === 'hold'
+  const summary = good
     ? `${label}: passes all ${r.checks.length} hold rules. Sell when the average reaches ${eur(r.target)}, when sales drop below ${s.sellSales} a month, or by ${ymd(sellBy)}.`
     : verdict === 'check'
       ? `${label}: no rule fails, but these could not be checked: ${open.join('; ')}.`
@@ -337,7 +344,7 @@ function hold(input, s) {
   if (i.sales.length < 5) warnings.push(`Only ${i.sales.length} sale${i.sales.length === 1 ? '' : 's'} given. The rules use the last five.`);
   warnings.push(...r.flags, Calc.SAME);
   return {
-    type: 'hold', name: fullName(i), verdict, label, summary,
+    type: 'hold', name: fullName(i), verdict, label, summary: summary + waits(r), priceConfirmed: !i.unconfirmed,
     average: r2(r.value), salesUsed: r.n, ...priceInfo(r), youPay: r2(r.cost),
     version: r.version && { id: r.version.id, name: r.version.name, pullRate: r.version.rate },
     rules: r.checks.map(c => ({ rule: c.label, pass: c.ok })),
@@ -364,6 +371,7 @@ function gradeInput(input, s) {
     sales30: count(input, 'sales30'),
     listed: count(input, 'listed'),
     reprint: reprint(input),
+    unconfirmed: unconfirmed(input),
     bgs95: num(input, 'bgs95', { def: 0 }),
     bgs10: num(input, 'bgs10', { def: 0 }),
     bgsBlack: num(input, 'bgsBlack', { def: 0 }),
@@ -380,8 +388,8 @@ function grade(input, s) {
   const send = date(input, 'sendDate') || today();
   const r = Calc.grade(i, s);
   const [from, to] = Calc.readyWindow(send);
-  const [verdict, label] = VERDICTS.grade[r.verdict];
-  const summary = verdict === 'send'
+  const [verdict, label, good] = judge('grade', r);
+  const summary = good
     ? `${label}: expected profit ${signed(r.profit)} (${pct(r.margin)} on all costs). A PSA 10 must sell above ${eur(r.sendAbove)} for ${s.target}% profit; yours sells for ${eur(i.psa10)}.`
     : verdict === 'borderline'
       ? `${label}: expected profit ${signed(r.profit)}. A PSA 10 at ${eur(i.psa10)} is above the ${eur(r.breakEven)} break-even but below ${eur(r.sendAbove)}, where you would make ${s.target}%.`
@@ -395,7 +403,7 @@ function grade(input, s) {
   if (i.sales30 == null) warnings.push('sales30 not given, so how fast the PSA 10 sells was not checked.');
   else if (i.sales30 < s.sellSales) warnings.push(`Fewer than ${s.sellSales} PSA 10 sales a month: hard to sell.`);
   return {
-    type: 'grade', name: i.name || null, verdict, label, summary: summary + compared,
+    type: 'grade', name: i.name || null, verdict, label, summary: summary + compared + waits(r), priceConfirmed: !i.unconfirmed,
     expectedProfit: r2(r.profit), expectedProfitPct: r1(r.margin * 100),
     breakEvenPsa10: r2(r.breakEven), sendOnlyIfPsa10Above: r2(r.sendAbove),
     ifPsa10: { chancePct: r1(r.p * 100), salePrice: r2(i.psa10), profit: r2(r.if10) },
@@ -537,6 +545,7 @@ const P = {
   settings: { type: 'object', description: 'Optional. Overrides settings for this call only, e.g. {"account": "business"}. Keys: see GET /api/settings.' }
 };
 const reprintProp = { type: 'string', enum: ['none', 'rumour', 'confirmed'], description: 'Reprint or restock of this card: none = you looked and found nothing, rumour = not official, confirmed = announced by Bandai. Leave out if not checked.' };
+const unconfirmedProp = what => ({ type: 'boolean', description: `True if ${what} not a confirmed recent sale: an index or tracker figure, an estimate, or prices without dates. A good verdict then becomes "Check price". Default false.` });
 const releasedProp = { type: 'string', description: 'When the card\'s set came out: "YYYY-MM" or "YYYY-MM-DD".' };
 const money = d => ({ type: 'number', minimum: 0, description: `${d} In EUR.` });
 const feesProp = money('Other buying costs: payment, buyer protection and currency conversion fees. Default 0.');
@@ -547,6 +556,7 @@ const slabProps = {
   ask: money('Asking price of the slab.'),
   ship: money('Postage you pay to get it. Default 0.'),
   fees: feesProp,
+  unconfirmed: unconfirmedProp('the prices in "sales" are'),
   outsideEU: { type: 'boolean', description: 'True if the seller is outside the EU (Japan, USA...): adds import costs, 25% by default.' },
   sales30: { type: 'integer', minimum: 0, description: 'How many of this card in this grade sold in the last 30 days. Used to check how fast it sells.' },
   listed: { type: 'integer', minimum: 0, description: 'How many of this card in this grade are for sale right now. With sales30 it shows the months of supply.' },
@@ -565,6 +575,7 @@ const SCHEMAS = {
       ask: money('Asking price.'),
       ship: money('Postage you pay to get it. Default 0.'),
       fees: feesProp,
+      unconfirmed: { type: 'boolean', description: 'True if "trend" is an estimate, or not from Cardmarket. A good verdict then becomes "Check price". Default false.' },
       avg30: money('Cardmarket 30-day average price. Optional. Used to warn about a price spike.'),
       released: releasedProp,
       reprint: reprintProp,
@@ -599,6 +610,7 @@ const SCHEMAS = {
       raw: money('Raw card price: what you paid or its trend price.'),
       rawValue: money('What the raw card would sell for today, if that differs from "raw". Default: same as "raw".'),
       psa10: money('What a PSA 10 of this card sells for (recent sold average).'),
+      unconfirmed: unconfirmedProp('"psa10" is'),
       psa9: money('What a PSA 9 sells for. Default: 90% of the raw price.'),
       chance10: { type: 'number', minimum: 1, maximum: 100, description: 'Chance of a PSA 10 in %. Default 87. Lower it for worn or off-centre cards.' },
       cost: money('Grading cost per card. Default: PSA fee plus postage both ways for 5 cards, about 42 EUR.'),

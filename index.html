@@ -168,6 +168,7 @@ footer p{margin:0;max-width:75ch}
     <div class="fields">
       <label class="f wide"><span>Card</span><div class="in"><input id="raw-name" placeholder="e.g. OP01-120 Shanks"></div><small>Optional. Used for the search links.</small></label>
       <label class="f"><span>Cardmarket trend price</span><div class="in"><input id="raw-trend" inputmode="decimal" value="30"><i>€</i></div></label>
+      <label class="check f"><input type="checkbox" id="raw-guess"> Trend price is only an estimate</label>
       <label class="f"><span>Asking price</span><div class="in"><input id="raw-ask" inputmode="decimal" value="22.50"><i>€</i></div></label>
       <label class="f"><span>Postage you pay to get it</span><div class="in"><input id="raw-ship" inputmode="decimal" value="0"><i>€</i></div><small>Cardmarket letters cost about 1 to 3 €. Split it over all cards from one seller.</small></label>
     </div>
@@ -218,6 +219,7 @@ footer p{margin:0;max-width:75ch}
         </div>
         <small>In €, newest first. Use sold prices of the same version, language and grade, not asking prices.</small>
       </div>
+      <label class="check f wide"><input type="checkbox" id="slab-guess"> These prices are not confirmed sales</label>
       <label class="f"><span>Asking price</span><div class="in"><input id="slab-ask" inputmode="decimal" value="115"><i>€</i></div></label>
       <label class="f"><span>Postage to you</span><div class="in"><input id="slab-ship" inputmode="decimal" value="5"><i>€</i></div></label>
       <label class="f"><span>Sales in the last 30 days</span><div class="in"><input id="slab-n30" inputmode="numeric" value="6"></div><small>All sales of this card and grade.</small></label>
@@ -262,6 +264,7 @@ footer p{margin:0;max-width:75ch}
       <label class="f wide"><span>Card</span><div class="in"><input id="grade-name" placeholder="e.g. OP01-120 Shanks"></div></label>
       <label class="f"><span>Raw card price</span><div class="in"><input id="grade-raw" inputmode="decimal" value="30"><i>€</i></div><small>What you paid, or its trend price.</small></label>
       <label class="f"><span>PSA 10 sells for</span><div class="in"><input id="grade-10" inputmode="decimal" value="110"><i>€</i></div><small>Average of recent sold PSA 10s.</small></label>
+      <label class="check f"><input type="checkbox" id="grade-guess"> PSA 10 price is not confirmed</label>
       <label class="f"><span>PSA 9 sells for</span><div class="in"><input id="grade-9" inputmode="decimal"><i>€</i></div><small id="grade-9h">Leave empty to use 90% of the raw price.</small></label>
       <label class="f"><span>Chance of a 10</span><div class="in"><input id="grade-p" inputmode="decimal" value="87"><i>%</i></div><small>87 of 100 One Piece cards sent to PSA get a 10. Lower it for worn or off-centre cards.</small></label>
       <label class="f"><span>Grading cost per card</span><div class="in"><input id="grade-cost" inputmode="decimal"><i>€</i></div><small id="grade-costh">Leave empty to use Settings.</small></label>
@@ -458,8 +461,8 @@ function offer(maxAsk, ship, fees, lead) {
   const extra = [ship && 'postage', fees && 'fees'].filter(Boolean).join(' and ');
   return `${lead} <b>${eur(maxAsk)}</b>${extra ? ' plus ' + extra : ''}.`;
 }
-const avgRow = r => [r.price.dropped.length ? `Average of ${r.n} sales, ${r.price.dropped.length} left out` : `Average of last ${r.n} sales`, eur(r.value)];
-const rangeRow = r => ['Price range', `${eur(r.price.low)} – ${eur(r.price.high)} · ${CONF[r.price.confidence]}`];
+const avgRow = (r, i) => [i.unconfirmed ? `Average of ${r.n} prices` : r.price.dropped.length ? `Average of ${r.n} sales, ${r.price.dropped.length} left out` : `Average of last ${r.n} sales`, eur(r.value)];
+const rangeRow = (r, i) => ['Price range', `${eur(r.price.low)} – ${eur(r.price.high)} · ${i.unconfirmed ? 'not confirmed' : CONF[r.price.confidence]}`];
 const supplyRow = x => x != null && ['Supply for sale', isFinite(x) ? `${x < 10 ? Math.round(x * 10) / 10 : Math.round(x)} month${x === 1 ? '' : 's'} of sales` : 'No recent sales'];
 const WORD = { yes: 'Buy', maybe: 'Haggle', no: 'Pass' };
 
@@ -468,14 +471,14 @@ const INPUT = {
   raw() {
     const trend = num('raw-trend'), ask = num('raw-ask');
     if (!(trend > 0) || !(ask > 0)) return null;
-    return { name: $('raw-name').value.trim(), trend, ask, ship: val('raw-ship'), fees: val('raw-fees'), avg30: val('raw-avg30'), release: month('raw-rel'), reprint: $('raw-reprint').value };
+    return { name: $('raw-name').value.trim(), trend, ask, ship: val('raw-ship'), fees: val('raw-fees'), avg30: val('raw-avg30'), release: month('raw-rel'), reprint: $('raw-reprint').value, unconfirmed: $('raw-guess').checked };
   },
   slab() {
     const sales = [1, 2, 3, 4, 5].map(k => val('slab-s' + k)), ask = num('slab-ask');
     if (!(ask > 0) || !sales.some(x => x > 0)) return null;
     return {
       name: $('slab-name').value.trim(), grade: $('slab-grade').value, sales, ask, ship: val('slab-ship'), outside: $('slab-out').checked, sales30: maybe('slab-n30'),
-      fees: val('slab-fees'), listed: maybe('slab-listed'), release: month('slab-rel'), reprint: $('slab-reprint').value
+      fees: val('slab-fees'), listed: maybe('slab-listed'), release: month('slab-rel'), reprint: $('slab-reprint').value, unconfirmed: $('slab-guess').checked
     };
   },
   hold() {
@@ -487,7 +490,7 @@ const INPUT = {
     if (!(raw > 0) || !(psa10 > 0)) return null;
     return {
       name: $('grade-name').value.trim(), raw, psa10, psa9: val('grade-9'), p10: val('grade-p', settings().p10), cost: val('grade-cost'), channel: $('grade-ch').value,
-      rawValue: val('grade-rawnow'), sales30: maybe('grade-n30'), listed: maybe('grade-listed'), reprint: $('grade-reprint').value,
+      rawValue: val('grade-rawnow'), sales30: maybe('grade-n30'), listed: maybe('grade-listed'), reprint: $('grade-reprint').value, unconfirmed: $('grade-guess').checked,
       bgs95: val('grade-b95'), bgs10: val('grade-b10'), bgsChance: maybe('grade-bp'), bgsCost: val('grade-bcost'), bgsBlack: val('grade-bbl'), blackChance: val('grade-bblp')
     };
   }
@@ -502,8 +505,8 @@ function renderRaw(s) {
   if (!i) { out.innerHTML = empty('Type the Cardmarket trend price and the asking price.'); miniData.raw = null; return; }
   const { ship, fees } = i;
   const r = C.raw(i, s, today());
-  const word = WORD[r.verdict];
-  const tip = r.verdict === 'yes'
+  const word = r.unsure ? C.CHECK_PRICE : WORD[r.verdict];
+  const tip = r.verdict === 'yes' || r.unsure
     ? `You pay ${pct(r.share)} of trend, inside your ${s.rawMaxPct}% rule.`
     : `You would pay ${pct(r.share)} of trend. ${offer(r.maxAsk, ship, fees, 'Offer at most')}`;
   out.innerHTML = slabCard({ v: r.verdict, word, name, cap: `Pay at most, ${s.rawMaxPct}% of trend`, big: eur(r.maxPay), rows: [
@@ -537,16 +540,16 @@ function renderSlab(s) {
   if (!holdMode) {
     const r = C.slab(i, s, today());
     const ch = C.channel(C.mainChannel(s), s);
-    const word = WORD[r.verdict];
+    const word = r.unsure ? C.CHECK_PRICE : WORD[r.verdict];
     const warn = [];
     if (given < 5) warn.push(['warn', `Only ${given} sale${given === 1 ? '' : 's'} entered. Your rule uses the last five.`]);
     if (r.slow) warn.push(['bad', `Fewer than ${s.sellSales} sales a month: hard to sell.`]);
     if (i.outside) warn.push(['warn', `Import adds ${s.importPct}%. Buy from EU sellers where you can.`]);
-    if (r.verdict !== 'yes') warn.push(['warn', offer(r.maxAsk, i.ship, i.fees, 'To buy, the seller must come down to')]);
+    if (r.verdict !== 'yes' && !r.unsure) warn.push(['warn', offer(r.maxAsk, i.ship, i.fees, 'To buy, the seller must come down to')]);
     warn.push(...warns(r.flags), SAME);
     warn.push(['ok', C.certCheck(i.grade)]);
     out.innerHTML = slabCard({ v: r.verdict, word, name: [name, $('slab-grade').value].filter(Boolean).join(' · '), cap: `Pay at most, ${r.pct}% of avg`, big: eur(r.maxPay), rows: [
-      avgRow(r), rangeRow(r), supplyRow(r.supply),
+      avgRow(r, i), rangeRow(r, i), supplyRow(r.supply),
       [i.outside ? 'You pay, all costs and import in' : 'You pay, all costs in', eur(r.cost)],
       [`Profit via ${ch.short}`, signed(r.profit), cls(r.profit)],
       ['Share of the sale you keep', pct(r.margin)],
@@ -559,13 +562,13 @@ function renderSlab(s) {
   }
 
   const r = C.hold(i, s, today());
-  const word = { yes: 'Hold it', maybe: 'Check', no: 'Skip' }[r.verdict];
+  const word = r.unsure ? C.CHECK_PRICE : { yes: 'Hold it', maybe: 'Check', no: 'Skip' }[r.verdict];
   const sellBy = today(); sellBy.setFullYear(sellBy.getFullYear() + r.years);
   const checks = r.checks.map(c => [c.ok == null ? 'warn' : c.ok ? 'ok' : 'bad', c.label + (c.ok == null ? (r.version && r.version.scarce == null && c === r.checks[0] ? ' (look up this promo)' : ' (fill in to check)') : '')]);
   if (r.nine != null) checks.push([r.nine <= 0.6 ? 'warn' : 'ok', `A PSA 9 costs ${pct(r.nine)} of this slab${r.nine <= 0.6 ? ': consider the 9 to save money' : ''}.`]);
   checks.push(...warns(r.flags), SAME);
   out.innerHTML = slabCard({ v: r.verdict, word, name: [name, $('slab-grade').value].filter(Boolean).join(' · '), cap: 'Sell when the average reaches', big: eur(r.target), rows: [
-    avgRow(r), rangeRow(r), supplyRow(r.supply),
+    avgRow(r, i), rangeRow(r, i), supplyRow(r.supply),
     r.version && r.version.rate && ['Pull rate, estimate', r.version.rate],
     [i.outside ? 'You pay, all costs and import in' : 'You pay, all costs in', eur(r.cost)],
     [`Saving at ${eur(r.pot)} a month`, r.months == null ? '–' : r.months === 0 ? 'Already saved' : `${r.months} month${r.months === 1 ? '' : 's'}`],
@@ -593,7 +596,7 @@ function renderGrade(s) {
   const out = $('r-grade');
   if (!i) { out.innerHTML = empty('Type the raw card price and what a PSA 10 sells for.'); miniData.grade = null; return; }
   const r = C.grade(i, s);
-  const word = { yes: 'Send it', maybe: 'Borderline', no: "Don't send" }[r.verdict];
+  const word = r.unsure ? C.CHECK_PRICE : { yes: 'Send it', maybe: 'Borderline', no: "Don't send" }[r.verdict];
   const d = /^(\d{4})-(\d{2})-(\d{2})$/.exec($('grade-date').value);
   const win = d ? C.readyWindow(new Date(+d[1], +d[2] - 1, +d[3])) : null;
   const rawBetter = r.vsRaw <= 0 && r.profit > 0;
