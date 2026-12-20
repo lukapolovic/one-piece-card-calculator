@@ -1,0 +1,11 @@
+# Your own settings, changed from the app's Settings tab or the API
+settings.json
+
+# macOS and editors
+.DS_Store
+.vscode/
+.idea/
+
+# Local tools
+node_modules/
+.claude/

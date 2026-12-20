@@ -1,0 +1,591 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>One Piece card calculator</title>
+<meta name="claude:search" content="A calculator for One Piece trading cards that says whether a raw card or a graded slab is worth buying at its asking price, whether a card is worth sending to PSA grading, and what a slab could return when flipped or held. You type in trend prices, the last five sales and fees; a slab-shaped result shows buy, haggle or pass, the most to pay and profit by sales channel. Also called a card flipping, resale or grading profit calculator.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Barlow:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;
+  --bg:light-dark(#ffffff,#151113);--ink:light-dark(#17120f,#f4efeb);--soft:light-dark(#655c56,#b6ada7);
+  --panel:light-dark(#f5f1ee,#221c1f);--line:light-dark(#ddd5cf,#3d3438);
+  --band:light-dark(#d71f2b,#9c111c);--red:light-dark(#c0141f,#ff7070);
+  --yes:light-dark(#08736c,#45c9bf);--gold:#ffc62b;--maybe:light-dark(#9a6a00,#ffcf4d);
+  --display:"Barlow Condensed","Arial Narrow",sans-serif}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:16px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Barlow,system-ui,sans-serif;overflow-x:clip}
+a{color:inherit}
+h1,h2,h3{font-family:var(--display);line-height:1.05;margin:0}
+.band{padding-left:max(4vw,16px,env(safe-area-inset-left,0px));padding-right:max(4vw,16px,env(safe-area-inset-right,0px))}
+.wrap{max-width:1240px;margin:0 auto}
+
+/* Top band */
+.top{background:var(--band);color:#fff;padding-top:14px}
+claude-header{display:flex;align-items:center;gap:12px;flex-wrap:wrap;--claude-color:#fff;--claude-background:transparent}
+.top h1{font-size:clamp(30px,5vw,46px);letter-spacing:.2px;flex:1}
+.top h1 span{color:var(--gold)}
+.tabs{display:flex;gap:6px;overflow-x:auto;padding:14px 0 0;scrollbar-width:none}
+.tabs a{flex:none;text-decoration:none;font-weight:600;padding:11px 16px;border-radius:12px 12px 0 0;color:#fff;opacity:.85;min-height:44px}
+.tabs a[aria-current=page]{background:var(--bg);color:var(--ink);opacity:1}
+.tabs a:focus-visible{outline:3px solid var(--gold);outline-offset:-3px}
+
+/* Layout */
+main{padding-block:clamp(20px,3vw,40px) 40px}
+.grid{display:grid;gap:28px;grid-template-columns:minmax(0,1fr)}
+@media(min-width:880px){.grid{grid-template-columns:minmax(0,1.05fr) minmax(0,1fr);gap:40px}.result{position:sticky;top:16px;align-self:start}}
+.head{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px 14px;margin-bottom:16px}
+.head h2{font-size:clamp(28px,3.4vw,38px);flex:1 1 auto}
+.head p{margin:0;color:var(--soft);flex-basis:100%}
+.tools{display:flex;gap:8px;flex-wrap:wrap}
+.sample{font-size:14px;color:var(--soft);margin:-8px 0 14px}
+
+/* Fields */
+.fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));gap:16px 18px}
+.f{display:grid;gap:5px;align-content:start}
+.f>span,.lbl{font-weight:600;font-size:15px}
+.f small,.hint{color:var(--soft);font-size:14px;line-height:1.35}
+.in{display:flex;align-items:center;border:1.5px solid var(--line);border-radius:10px;background:var(--bg)}
+.in:focus-within{border-color:var(--ink);box-shadow:0 0 0 3px color-mix(in srgb,var(--gold) 70%,transparent)}
+.in i{font-style:normal;color:var(--soft);padding-right:12px;white-space:nowrap;font-size:15px}
+input,select,button{font:inherit;color:inherit}
+.in input,.in select{font-size:16px;border:0;background:transparent;padding:10px 12px;width:100%;min-height:44px;outline:0}
+.in select{appearance:none;cursor:pointer}
+.five{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px}
+.five input{text-align:center;padding:10px 4px}
+.wide{grid-column:1/-1}
+.check{display:flex;gap:10px;align-items:center;font-weight:600;min-height:44px;cursor:pointer}
+.check input{width:22px;height:22px;accent-color:var(--band)}
+.seg{display:inline-flex;border:1.5px solid var(--line);border-radius:12px;padding:3px;gap:3px;background:var(--panel)}
+.seg input{position:absolute;opacity:0;pointer-events:none}
+.seg label{padding:8px 16px;border-radius:9px;font-weight:600;cursor:pointer;min-height:40px;display:flex;align-items:center}
+.seg input:checked+label{background:var(--ink);color:var(--bg)}
+.seg input:focus-visible+label{outline:3px solid var(--gold)}
+button,.btn{border:1.5px solid var(--line);background:var(--panel);border-radius:10px;padding:9px 14px;font-weight:600;cursor:pointer;min-height:44px;text-decoration:none;display:inline-flex;align-items:center;gap:6px}
+button:hover,.btn:hover{border-color:var(--ink)}
+button:focus-visible,.btn:focus-visible,a:focus-visible{outline:3px solid var(--gold);outline-offset:2px}
+.primary{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.links{display:flex;flex-wrap:wrap;gap:8px;margin-top:16px}
+.links .btn{font-size:15px}
+.links .btn::after{content:"↗";font-size:13px;opacity:.7}
+fieldset{border:0;padding:0;margin:0 0 28px}
+legend{font-family:var(--display);font-size:24px;font-weight:700;margin-bottom:10px;padding:0}
+
+/* Result slab */
+.slab{--vc:var(--soft);border-radius:20px;padding:12px;background:linear-gradient(165deg,light-dark(#fdfdfd,#2c2528),light-dark(#e7e3df,#1b1618));border:1px solid var(--line);box-shadow:inset 0 1px 0 light-dark(#fff,#3a3236),0 18px 36px -24px #000}
+.v-yes{--vc:var(--yes);--vl:#08736c;--vm:#45c9bf}.v-maybe{--vc:var(--maybe);--vl:#8a5f00;--vm:#ffcf4d}.v-no{--vc:var(--red);--vl:#c0141f;--vm:#ff7070}
+.label{background:#fff;color:#17120f;border:3px solid var(--vl,#655c56);border-radius:9px;padding:10px 14px;display:flex;flex-wrap:wrap;justify-content:space-between;align-items:end;gap:4px 16px}
+.label small{display:block;font-size:14px;color:#5f5650;font-weight:600}
+.word{font-family:var(--display);font-size:clamp(40px,6vw,54px);line-height:1;color:var(--vl,#655c56)}
+.big{text-align:right}
+.big b{font-family:var(--display);font-size:clamp(32px,4.6vw,44px);line-height:1}
+.window{margin:12px 0 0;border-radius:12px;background:var(--panel);padding:4px 16px;box-shadow:inset 0 2px 8px rgb(0 0 0/.12)}
+.window div{display:flex;justify-content:space-between;gap:12px;padding:10px 0;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.window div:last-child{border:0}
+.window dt{color:var(--soft)}
+.window dd{margin:0;font-weight:700;text-align:right;margin-left:auto}
+.pos{color:var(--yes)}.neg{color:var(--red)}
+.empty{border:2px dashed var(--line);border-radius:20px;padding:40px 24px;text-align:center;color:var(--soft)}
+.more{margin-top:24px}
+.more h3{font-size:24px;margin-bottom:10px}
+.note{margin:14px 0 0;padding:12px 14px;border-radius:12px;background:var(--panel)}
+.note b{font-weight:700}
+ul.list{list-style:none;padding:0;margin:0;display:grid;gap:8px}
+ul.list li{display:flex;gap:10px;align-items:flex-start}
+.mk{flex:none;width:24px;height:24px;border-radius:50%;display:grid;place-items:center;font-size:14px;font-weight:700;color:#fff;background:var(--soft)}
+.mk.ok{background:var(--yes)}.mk.bad{background:var(--red)}.mk.warn{background:var(--maybe)}
+
+/* Bars */
+.bars{display:grid;gap:12px}
+.brow{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;align-items:center}
+.bl{font-size:15px}
+.bv{font-weight:700;text-align:right}
+.track{grid-column:1/-1;position:relative;height:14px;border-radius:7px;background:var(--panel)}
+.track::before{content:"";position:absolute;left:50%;top:-3px;bottom:-3px;width:2px;background:var(--line)}
+.track i{position:absolute;top:0;bottom:0;border-radius:7px}
+.track i.pos{left:50%;background:var(--yes)}.track i.neg{right:50%;background:var(--red)}
+.brow.main .bl{font-weight:700}
+.bn{grid-column:1/-1;color:var(--soft);font-size:14px;margin-top:-2px}
+
+/* Settings */
+.sum{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,160px),1fr));gap:12px;margin-bottom:28px}
+.sum div{background:var(--panel);border-radius:14px;padding:14px 16px}
+.sum b{display:block;font-family:var(--display);font-size:34px;line-height:1.1}
+.sum span{color:var(--soft);font-size:15px}
+.src{color:var(--soft);font-size:15px;padding-left:18px}
+.src li{margin-bottom:4px}
+
+/* Mobile verdict bar */
+.mini{display:none}
+@media(max-width:879px){
+  .mini:not([hidden]){display:flex;position:fixed;left:0;right:0;bottom:0;z-index:5;gap:12px;align-items:center;background:#17120f;color:#fff;padding:10px max(16px,env(safe-area-inset-left,0px)) calc(10px + env(safe-area-inset-bottom,0px));border:0;border-top:4px solid var(--vm);border-radius:0;min-height:56px;width:100%;justify-content:flex-start;text-align:left;font-weight:500}
+  .mini b{font-family:var(--display);font-size:26px;color:var(--vm)}
+  body.hasmini{padding-bottom:72px}
+}
+footer{border-top:1px solid var(--line);padding-block:20px 32px;color:var(--soft);font-size:15px}
+footer p{margin:0;max-width:75ch}
+[hidden]{display:none!important}
+@media(prefers-reduced-motion:no-preference){.track i{transition:width .25s}}
+</style>
+</head>
+<body>
+<div class="top band">
+  <div class="wrap">
+    <claude-header><h1>One Piece <span>card calculator</span></h1></claude-header>
+    <nav class="tabs" aria-label="Calculators">
+      <a href="#raw" id="t-raw">Buy a raw card</a>
+      <a href="#slab" id="t-slab">Buy a slab</a>
+      <a href="#grade" id="t-grade">Grade it?</a>
+      <a href="#settings" id="t-settings">Settings</a>
+    </nav>
+  </div>
+</div>
+
+<main class="band"><div class="wrap">
+
+<!-- RAW -->
+<section id="v-raw" class="grid">
+  <form class="inputs" id="f-raw" data-view="raw" autocomplete="off">
+    <div class="head">
+      <h2>Buy a raw card to resell?</h2>
+      <div class="tools"><button type="button" data-sample="raw">Sample</button><button type="button" data-clear="raw">Clear</button></div>
+      <p>Pay at most 75% of the Cardmarket trend price. Cards of 15 to 40 € sell fastest.</p>
+    </div>
+    <p class="sample" id="raw-sample">Sample numbers from your plan: a 30 € card for 22.50 €.</p>
+    <div class="fields">
+      <label class="f wide"><span>Card</span><div class="in"><input id="raw-name" placeholder="e.g. OP01-120 Shanks"></div><small>Optional. Used for the search links.</small></label>
+      <label class="f"><span>Cardmarket trend price</span><div class="in"><input id="raw-trend" inputmode="decimal" value="30"><i>€</i></div></label>
+      <label class="f"><span>Asking price</span><div class="in"><input id="raw-ask" inputmode="decimal" value="22.50"><i>€</i></div></label>
+      <label class="f"><span>Postage you pay to get it</span><div class="in"><input id="raw-ship" inputmode="decimal" value="0"><i>€</i></div><small>Cardmarket letters cost about 1 to 3 €. Split it over all cards from one seller.</small></label>
+    </div>
+    <div class="links" id="raw-links" hidden>
+      <a class="btn" id="raw-cm" target="_blank" rel="noopener">Cardmarket</a>
+      <a class="btn" id="raw-eb" target="_blank" rel="noopener">eBay.de sold</a>
+    </div>
+    <div class="links"><button type="button" class="primary" id="to-grade">Check grading for this card →</button></div>
+  </form>
+  <aside class="result" id="r-raw" aria-live="polite"></aside>
+</section>
+
+<!-- SLAB -->
+<section id="v-slab" class="grid" hidden>
+  <form class="inputs" id="f-slab" data-view="slab" autocomplete="off">
+    <div class="head">
+      <h2>Buy a graded slab?</h2>
+      <div class="tools"><button type="button" data-sample="slab">Sample</button><button type="button" data-clear="slab">Clear</button></div>
+      <p id="slab-rule">Pay at most 80% of the average of the last five sales.</p>
+    </div>
+    <p class="sample" id="slab-sample">Sample numbers: a slab that sells for about 150 €, offered at 115 €.</p>
+    <div class="fields">
+      <div class="f wide"><span class="lbl">Plan for it</span>
+        <div class="seg" role="radiogroup" aria-label="Plan for it">
+          <input type="radio" name="slab-mode" id="slab-flip" checked><label for="slab-flip">Flip it</label>
+          <input type="radio" name="slab-mode" id="slab-hold"><label for="slab-hold">Hold it</label>
+        </div>
+      </div>
+      <label class="f"><span>Card</span><div class="in"><input id="slab-name" placeholder="e.g. OP05-119 Luffy"></div></label>
+      <label class="f"><span>Grade</span><div class="in"><select id="slab-grade"><option>PSA 10</option><option>PSA 9</option><option>PSA 8</option><option value="">Other</option></select><i>▾</i></div></label>
+      <div class="f wide"><span class="lbl" id="sales-l">Last five sales of this grade</span>
+        <div class="five" role="group" aria-labelledby="sales-l">
+          <div class="in"><input id="slab-s1" inputmode="decimal" aria-label="Sale 1" value="148"></div>
+          <div class="in"><input id="slab-s2" inputmode="decimal" aria-label="Sale 2" value="152"></div>
+          <div class="in"><input id="slab-s3" inputmode="decimal" aria-label="Sale 3" value="155"></div>
+          <div class="in"><input id="slab-s4" inputmode="decimal" aria-label="Sale 4" value="145"></div>
+          <div class="in"><input id="slab-s5" inputmode="decimal" aria-label="Sale 5" value="150"></div>
+        </div>
+        <small>In €. Use sold prices, not asking prices.</small>
+      </div>
+      <label class="f"><span>Asking price</span><div class="in"><input id="slab-ask" inputmode="decimal" value="115"><i>€</i></div></label>
+      <label class="f"><span>Postage to you</span><div class="in"><input id="slab-ship" inputmode="decimal" value="5"><i>€</i></div></label>
+      <label class="f"><span>Sales in the last 30 days</span><div class="in"><input id="slab-n30" inputmode="numeric" value="6"></div><small>All sales of this card and grade.</small></label>
+      <label class="check f"><input type="checkbox" id="slab-out"> Seller is outside the EU</label>
+
+      <label class="f holdonly"><span>Version</span><div class="in"><select id="slab-rarity">
+        <option value="">Choose</option><option value="manga">Manga rare</option><option value="sp" selected>SP card</option><option value="sa">Special art or parallel</option><option value="sr">Super rare or lower</option><option value="other">Other</option>
+      </select><i>▾</i></div></label>
+      <label class="f holdonly"><span>Set came out</span><div class="in"><input type="month" id="slab-rel" value="2026-08" placeholder="2026-08"></div></label>
+      <label class="check f holdonly"><input type="checkbox" id="slab-pop" checked> Popular character</label>
+      <label class="f holdonly"><span>PSA 9 of the same card sells for</span><div class="in"><input id="slab-psa9" inputmode="decimal" placeholder="Optional"><i>€</i></div><small>A 9 often costs about half of a 10.</small></label>
+      <label class="f holdonly"><span>Hold for</span><div class="in"><select id="slab-years"><option value="1">1 year</option><option value="2">2 years</option><option value="3" selected>3 years</option></select><i>▾</i></div></label>
+      <label class="f holdonly"><span>Already saved in the holding pot</span><div class="in"><input id="slab-saved" inputmode="decimal" value="0"><i>€</i></div></label>
+      <label class="f holdonly"><span>Your own guess, price change a year</span><div class="in"><input id="slab-custom" inputmode="decimal" placeholder="Optional, e.g. 10"><i>%</i></div></label>
+      <label class="f"><span>PSA cert number</span><div class="in"><input id="slab-cert" inputmode="numeric" placeholder="From the label"></div><small>A real number alone proves nothing: compare the photos too.</small></label>
+    </div>
+    <div class="links">
+      <a class="btn" id="slab-certlink" target="_blank" rel="noopener" hidden>Check cert on psacard.com</a>
+      <span id="slab-links" hidden><a class="btn" id="slab-eb" target="_blank" rel="noopener">eBay.de sold</a></span>
+    </div>
+  </form>
+  <aside class="result" id="r-slab" aria-live="polite"></aside>
+</section>
+
+<!-- GRADE -->
+<section id="v-grade" class="grid" hidden>
+  <form class="inputs" id="f-grade" data-view="grade" autocomplete="off">
+    <div class="head">
+      <h2>Send it to PSA?</h2>
+      <div class="tools"><button type="button" data-sample="grade">Sample</button><button type="button" data-clear="grade">Clear</button></div>
+      <p>Grade only when the PSA 10 price leaves about 20% profit after grading and the risk of a 9.</p>
+    </div>
+    <p class="sample" id="grade-sample">Sample numbers: a 30 € card whose PSA 10 sells for 110 €.</p>
+    <div class="fields">
+      <label class="f wide"><span>Card</span><div class="in"><input id="grade-name" placeholder="e.g. OP01-120 Shanks"></div></label>
+      <label class="f"><span>Raw card price</span><div class="in"><input id="grade-raw" inputmode="decimal" value="30"><i>€</i></div><small>What you paid, or its trend price.</small></label>
+      <label class="f"><span>PSA 10 sells for</span><div class="in"><input id="grade-10" inputmode="decimal" value="110"><i>€</i></div><small>Average of recent sold PSA 10s.</small></label>
+      <label class="f"><span>PSA 9 sells for</span><div class="in"><input id="grade-9" inputmode="decimal"><i>€</i></div><small id="grade-9h">Leave empty to use 90% of the raw price.</small></label>
+      <label class="f"><span>Chance of a 10</span><div class="in"><input id="grade-p" inputmode="decimal" value="87"><i>%</i></div><small>87 of 100 One Piece cards sent to PSA get a 10. Lower it for worn or off-centre cards.</small></label>
+      <label class="f"><span>Grading cost per card</span><div class="in"><input id="grade-cost" inputmode="decimal"><i>€</i></div><small id="grade-costh">Leave empty to use Settings.</small></label>
+      <label class="f"><span>Sell the slab via</span><div class="in"><select id="grade-ch">
+        <option value="auto">My usual eBay channel</option><option value="person">In person, e.g. card show</option><option value="de">eBay.de private, buyer in Germany</option><option value="abroad">eBay.de private, buyer elsewhere</option><option value="biz">eBay.de business account</option>
+      </select><i>▾</i></div></label>
+      <label class="f"><span>Send date</span><div class="in"><input type="date" id="grade-date"></div></label>
+    </div>
+    <div class="links" id="grade-links" hidden>
+      <a class="btn" id="grade-eb" target="_blank" rel="noopener">eBay.de sold PSA 10</a>
+      <a class="btn" id="grade-eb9" target="_blank" rel="noopener">eBay.de sold PSA 9</a>
+      <a class="btn" id="grade-cm" target="_blank" rel="noopener">Cardmarket raw</a>
+    </div>
+  </form>
+  <aside class="result" id="r-grade" aria-live="polite"></aside>
+</section>
+
+<!-- SETTINGS -->
+<section id="v-settings" hidden>
+  <div class="head">
+    <h2>Settings</h2>
+    <div class="tools"><button type="button" id="reset">Reset to plan defaults</button></div>
+    <p>Every default comes from your plan of 20 December 2026. Changes are saved in this browser.</p>
+  </div>
+  <p class="note" id="apinote" hidden>Running on your computer: these settings are also used by the API and the AI tools. They are saved in settings.json in the app folder.</p>
+  <div class="sum" id="sum"></div>
+  <fieldset>
+    <legend>eBay.de account</legend>
+    <div class="seg" role="radiogroup" aria-label="eBay.de account">
+      <input type="radio" name="s-account" id="s-private" checked><label for="s-private">Private</label>
+      <input type="radio" name="s-account" id="s-biz"><label for="s-biz">Business</label>
+    </div>
+    <p class="hint">Your plan: if you buy to resell, assume eBay will want a business account. Then pay at most 73% instead of 80%.</p>
+  </fieldset>
+  <div id="sfields"></div>
+  <fieldset>
+    <legend>Where the defaults come from</legend>
+    <ul class="src">
+      <li>75% rule and the 15 to 40 € band: <a href="https://opmt.cards/blog/how-long-to-sell-one-piece-cards" target="_blank" rel="noopener">OPMT</a></li>
+      <li>eBay.de fees: <a href="https://www.ebay.de/help/selling/fees-credits-invoices/selling-fees?id=4822" target="_blank" rel="noopener">private</a> and <a href="https://www.ebay.de/help/selling/fees-credits-invoices/selling-fees?id=4809" target="_blank" rel="noopener">business</a> accounts</li>
+      <li>25% more from outside the EU: <a href="https://carina.gov.hr/vijesti/od-1-srpnja-2026-nova-eu-pravila-za-robu-koja-se-nabavlja-putem-prodaje-na-daljinu-e-trgovina/19556" target="_blank" rel="noopener">Croatian customs</a></li>
+      <li>PSA Frankfurt price and time: <a href="https://tcg-pricetracker.com/en/blog/psa-europe-germany" target="_blank" rel="noopener">TCG Pricetracker</a>. Chance of a 10: <a href="https://opboxindex.com/psa-grading.html" target="_blank" rel="noopener">OP Box Index</a></li>
+      <li>Price scenarios: <a href="https://samuraiswordtokyo.com/tcg-index/" target="_blank" rel="noopener">Samurai Sword Tokyo index</a></li>
+      <li>Return postage from PSA (20 € a parcel) is the plan's own assumption.</li>
+    </ul>
+  </fieldset>
+</section>
+
+</div></main>
+
+<button type="button" class="mini" id="mini" hidden></button>
+
+<footer class="band"><div class="wrap">
+  <p>Rules from your plan “Trade raw cards, hold graded ones”. All figures are before tax. In Croatia, buying to resell must be registered as a business. Prices can fall fast; the return scenarios are examples, not forecasts, and this is not licensed financial advice.</p>
+</div></footer>
+
+<script src="calc.js"></script>
+<script>
+{
+const C = window.Calc;
+const $ = id => document.getElementById(id);
+const KEY = 'opcalc.v1';
+const VIEWS = ['raw', 'slab', 'grade', 'settings'];
+const fmt = new Intl.NumberFormat('en-IE', { style: 'currency', currency: 'EUR' });
+const fmt0 = new Intl.NumberFormat('en-IE', { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 });
+const eur = x => (isFinite(x) ? (Math.abs(x) >= 1000 ? fmt0 : fmt).format(x) : '–');
+const signed = x => (x > 0.004 ? '+' : x < -0.004 ? '−' : '') + eur(Math.abs(x));
+const pct = x => (isFinite(x) ? Math.round(x * 100) + '%' : '–');
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const num = id => { const e = $(id); return e ? parseFloat(String(e.value).replace(/\s/g, '').replace(',', '.')) : NaN; };
+const val = (id, d = 0) => { const v = num(id); return isFinite(v) ? v : d; };
+const day = d => d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+const cls = x => (x < 0 ? 'neg' : 'pos');
+const today = () => { const n = new Date(); return new Date(n.getFullYear(), n.getMonth(), n.getDate()); };
+let current = 'raw';
+const miniData = {};
+
+const SETTINGS = [
+  ['Budget', [['budget', 'Monthly budget', '€'], ['packs', 'Of which packs, for fun', '€']]],
+  ['Buying rules', [
+    ['rawMaxPct', 'Raw card: pay at most', '% of trend'], ['rawLow', 'Fast-selling raw cards from', '€'], ['rawHigh', 'to', '€'],
+    ['slabPctPrivate', 'Slab, private account: pay at most', '% of avg'], ['slabPctBusiness', 'Slab, business account: pay at most', '% of avg'],
+    ['importPct', 'Extra on arrival from outside the EU', '%']]],
+  ['Selling costs', [
+    ['cmFee', 'Cardmarket fee', '%'], ['feeAbroad', 'eBay.de private, buyer outside Germany', '%'],
+    ['feeBiz', 'eBay.de business fee', '%'], ['feeBizFixed', 'eBay.de business fee per order', '€'],
+    ['shipCharged', 'Postage the buyer pays you (eBay takes its fee on it too)', '€'], ['packing', 'Your packing cost per shipped slab', '€']]],
+  ['Grading', [
+    ['psaFee', 'PSA fee per card', '€'], ['postTo', 'Postage to PSA per parcel', '€'], ['postBack', 'Return postage per parcel', '€'], ['batch', 'Cards per parcel', 'cards'],
+    ['p10', 'Chance of a PSA 10', '%'], ['psa9Pct', 'A PSA 9 sells for', '% of raw'], ['target', 'Profit wanted before you grade', '% of cost']]],
+  ['Time and risk', [
+    ['drop', 'Stress test: price fall before you sell', '%'], ['minutes', 'Work per traded slab', 'min'], ['minHourly', 'Stop trading below', '€ an hour'],
+    ['holdSales', 'Hold only with at least', 'sales / 30 days'], ['sellSales', 'Hard to sell below', 'sales / month'], ['waitMonths', 'Wait after a set comes out', 'months']]]
+];
+$('sfields').innerHTML = SETTINGS.map(([title, list]) => `<fieldset><legend>${title}</legend><div class="fields">${list.map(([k, label, unit]) =>
+  `<label class="f"><span>${label}</span><div class="in"><input id="s-${k}" inputmode="decimal" value="${C.DEFAULTS[k]}"><i>${unit}</i></div></label>`).join('')}</div></fieldset>`).join('');
+
+{ const t = today(); $('grade-date').value = `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')}`; $('grade-date').defaultValue = $('grade-date').value; }
+
+function settings() {
+  const s = {};
+  for (const k in C.DEFAULTS) s[k] = typeof C.DEFAULTS[k] === 'number' && $('s-' + k) ? val('s-' + k, C.DEFAULTS[k]) : C.DEFAULTS[k];
+  s.account = $('s-biz').checked ? 'business' : 'private';
+  return s;
+}
+
+const fields = root => [...(root || document).querySelectorAll('input[id],select[id]')];
+const isBox = e => /checkbox|radio/.test(e.type);
+function save() {
+  try { const o = {}; fields().forEach(e => { o[e.id] = isBox(e) ? e.checked : e.value; }); localStorage.setItem(KEY, JSON.stringify(o)); } catch (e) { /* storage unavailable */ }
+}
+function restore() {
+  try {
+    const o = JSON.parse(localStorage.getItem(KEY) || 'null');
+    if (!o) return;
+    fields().forEach(e => { if (!(e.id in o)) return; if (isBox(e)) e.checked = !!o[e.id]; else e.value = o[e.id]; });
+  } catch (e) { /* storage unavailable */ }
+}
+const isDefault = e => (isBox(e) ? e.checked === e.defaultChecked : e.tagName === 'SELECT' ? [...e.options].every(o => o.selected === o.defaultSelected) : e.value === e.defaultValue);
+function setDefault(e) { if (isBox(e)) e.checked = e.defaultChecked; else if (e.tagName === 'SELECT') [...e.options].forEach(o => { o.selected = o.defaultSelected; }); else e.value = e.defaultValue; }
+
+function links(p, name, extra) {
+  const box = $(p + '-links');
+  box.hidden = !name;
+  if (!name) return;
+  const q = s => encodeURIComponent(s.trim());
+  const eb = s => `https://www.ebay.de/sch/i.html?_nkw=${q(s)}&LH_Sold=1&LH_Complete=1`;
+  if ($(p + '-eb')) $(p + '-eb').href = eb(name + ' ' + extra);
+  if ($(p + '-eb9')) $(p + '-eb9').href = eb(name + ' PSA 9');
+  if ($(p + '-cm')) $(p + '-cm').href = `https://www.cardmarket.com/en/OnePiece/Products/Search?searchString=${q(name)}`;
+}
+
+const empty = t => `<div class="empty">${t}</div>`;
+function slabCard({ v, word, name, cap, big, rows }) {
+  return `<div class="slab v-${v}">
+    <div class="label"><div><small>${esc(name || 'Unnamed card')}</small><strong class="word">${word}</strong></div>
+    <div class="big"><small>${cap}</small><b>${big}</b></div></div>
+    <dl class="window">${rows.filter(Boolean).map(([k, x, c]) => `<div><dt>${k}</dt><dd${c ? ` class="${c}"` : ''}>${x}</dd></div>`).join('')}</dl></div>`;
+}
+function bars(items) {
+  const max = Math.max(1, ...items.map(i => Math.abs(i.value)));
+  return `<div class="bars">${items.map(i => {
+    const w = (Math.abs(i.value) / max) * 50;
+    return `<div class="brow${i.main ? ' main' : ''}"><span class="bl">${esc(i.label)}</span><b class="bv ${cls(i.value)}">${signed(i.value)}</b>
+      <span class="track"><i class="${cls(i.value)}" style="width:${w.toFixed(1)}%"></i></span>${i.note ? `<small class="bn">${esc(i.note)}</small>` : ''}</div>`;
+  }).join('')}</div>`;
+}
+const marks = list => `<ul class="list">${list.map(([state, text]) => `<li><span class="mk ${state}">${state === 'ok' ? '✓' : state === 'bad' ? '✕' : '!'}</span><span>${text}</span></li>`).join('')}</ul>`;
+const WORD = { yes: 'Buy', maybe: 'Haggle', no: 'Pass' };
+
+function renderRaw(s) {
+  const name = $('raw-name').value.trim();
+  links('raw', name, '');
+  const trend = num('raw-trend'), ask = num('raw-ask');
+  const out = $('r-raw');
+  if (!(trend > 0) || !(ask > 0)) { out.innerHTML = empty('Type the Cardmarket trend price and the asking price.'); miniData.raw = null; return; }
+  const ship = val('raw-ship');
+  const r = C.raw({ trend, ask, ship }, s);
+  const word = WORD[r.verdict];
+  const tip = r.verdict === 'yes'
+    ? `You pay ${pct(r.share)} of trend, inside your ${s.rawMaxPct}% rule.`
+    : `You would pay ${pct(r.share)} of trend. Offer at most <b>${eur(r.maxAsk)}</b>${ship ? ' plus postage' : ''}.`;
+  out.innerHTML = slabCard({ v: r.verdict, word, name, cap: `Pay at most, ${s.rawMaxPct}% of trend`, big: eur(r.maxPay), rows: [
+    ['Profit if it sells at trend', signed(r.profit), cls(r.profit)],
+    ['Share of the sale you keep', `${pct(r.margin)} ${r.margin >= 0.1 ? '· meets 10% goal' : '· under 10% goal'}`],
+    ['Break-even sale price', eur(r.breakEven)],
+    ['Price band', r.inBand ? `In the ${s.rawLow}–${s.rawHigh} € band that sells fastest` : `Outside ${s.rawLow}–${s.rawHigh} €: sells slower`]
+  ] }) + `<p class="note">${tip} Profit counts the ${s.cmFee}% Cardmarket fee; the buyer pays your postage.</p>`;
+  miniData.raw = { v: r.verdict, word, text: `pay ≤ ${eur(r.maxPay)} · ${signed(r.profit)}` };
+}
+
+function renderSlab(s) {
+  const holdMode = $('slab-hold').checked;
+  document.querySelectorAll('.holdonly').forEach(e => { e.hidden = !holdMode; });
+  const pctRule = s.account === 'business' ? s.slabPctBusiness : s.slabPctPrivate;
+  $('slab-rule').textContent = holdMode
+    ? 'Scarce card first, grade second. Popular character, rare version, steady sales.'
+    : `Pay at most ${pctRule}% of the average of the last five sales (eBay ${s.account} account).`;
+  const name = $('slab-name').value.trim();
+  links('slab', name, $('slab-grade').value);
+  const cert = $('slab-cert').value.replace(/\D/g, '');
+  $('slab-certlink').hidden = !cert;
+  if (cert) $('slab-certlink').href = 'https://www.psacard.com/cert/' + cert;
+  const sales = [1, 2, 3, 4, 5].map(k => val('slab-s' + k));
+  const ask = num('slab-ask');
+  const n30 = num('slab-n30');
+  const i = { sales, ask, ship: val('slab-ship'), outside: $('slab-out').checked, sales30: isFinite(n30) ? n30 : null };
+  const out = $('r-slab');
+  if (!(ask > 0) || !sales.some(x => x > 0)) { out.innerHTML = empty('Type at least one recent sale and the asking price.'); miniData.slab = null; return; }
+
+  if (!holdMode) {
+    const r = C.slab(i, s);
+    const ch = C.channel(C.mainChannel(s), s);
+    const word = WORD[r.verdict];
+    const warn = [];
+    if (r.n < 5) warn.push(['warn', `Only ${r.n} sale${r.n === 1 ? '' : 's'} entered. Your rule uses the last five.`]);
+    if (r.slow) warn.push(['bad', `Fewer than ${s.sellSales} sales a month: hard to sell.`]);
+    if (i.outside) warn.push(['warn', `Import adds ${s.importPct}%. Buy from EU sellers where you can.`]);
+    if (r.verdict !== 'yes') warn.push(['warn', `To buy, the seller must come down to <b>${eur(r.maxAsk)}</b>${i.ship ? ' plus postage' : ''}.`]);
+    warn.push(['ok', 'Check the cert on psacard.com, compare the photos, and pay only with buyer protection.']);
+    out.innerHTML = slabCard({ v: r.verdict, word, name: [name, $('slab-grade').value].filter(Boolean).join(' · '), cap: `Pay at most, ${r.pct}% of avg`, big: eur(r.maxPay), rows: [
+      [`Average of last ${r.n} sales`, eur(r.value)],
+      [i.outside ? 'You pay, with postage and import' : 'You pay, with postage', eur(r.cost)],
+      [`Profit via ${ch.short}`, signed(r.profit), cls(r.profit)],
+      ['Share of the sale you keep', pct(r.margin)],
+      [`If prices fall ${s.drop}% before you sell`, signed(r.dropProfit), cls(r.dropProfit)],
+      ['Per hour of work', `${eur(r.hourly)}${r.hourly < s.minHourly ? ` · under ${eur(s.minHourly)}` : ''}`, r.hourly < s.minHourly ? 'neg' : '']
+    ] }) + `<div class="more"><h3>Profit by where you sell</h3>${bars(r.rows.map(x => ({ label: x.name, value: x.profit, main: x.main, note: x.main ? 'Your usual channel (see Settings)' : '' })))}</div>
+      <div class="more"><h3>Before you pay</h3>${marks(warn)}</div>`;
+    miniData.slab = { v: r.verdict, word, text: `pay ≤ ${eur(r.maxPay)} · ${signed(r.profit)}` };
+    return;
+  }
+
+  const m = /^(\d{4})-(\d{1,2})/.exec($('slab-rel').value);
+  const custom = num('slab-custom');
+  const r = C.hold(Object.assign({}, i, {
+    rarity: $('slab-rarity').value, popular: $('slab-pop').checked,
+    release: m ? new Date(+m[1], +m[2] - 1, 1) : null,
+    psa9: val('slab-psa9'), years: +$('slab-years').value, saved: val('slab-saved'),
+    custom: isFinite(custom) ? custom : null
+  }), s, today());
+  const word = { yes: 'Hold it', maybe: 'Check', no: 'Skip' }[r.verdict];
+  const sellBy = today(); sellBy.setFullYear(sellBy.getFullYear() + r.years);
+  const checks = r.checks.map(c => [c.ok == null ? 'warn' : c.ok ? 'ok' : 'bad', c.label + (c.ok == null ? ' (fill in to check)' : '')]);
+  if (r.nine != null) checks.push([r.nine <= 0.6 ? 'warn' : 'ok', `A PSA 9 costs ${pct(r.nine)} of this slab${r.nine <= 0.6 ? ': consider the 9 to save money' : ''}.`]);
+  out.innerHTML = slabCard({ v: r.verdict, word, name: [name, $('slab-grade').value].filter(Boolean).join(' · '), cap: 'Sell when the average reaches', big: eur(r.target), rows: [
+    [`Average of last ${r.n} sales`, eur(r.value)],
+    [i.outside ? 'You pay, with postage and import' : 'You pay, with postage', eur(r.cost)],
+    [`Saving at ${eur(r.pot)} a month`, r.months == null ? '–' : r.months === 0 ? 'Already saved' : `${r.months} month${r.months === 1 ? '' : 's'}`],
+    ['Sell anyway by', day(sellBy)],
+    ['Also sell if sales drop below', `${s.sellSales} a month`]
+  ] }) + `<div class="more"><h3>Hold rules</h3>${marks(checks)}</div>
+    <div class="more"><h3>What it could return in ${r.years} year${r.years === 1 ? '' : 's'}</h3>${bars(r.scen.map(x => ({ label: x.name, value: x.profit, note: `Worth ${eur(x.future)}, ${x.roi >= 0 ? '+' : '−'}${pct(Math.abs(x.roi))} on what you pay` })))}
+    <p class="note">Scenarios, not forecasts. They sell via your usual eBay channel. In the same 12 months the best card in the index rose 607% and the worst fell 62%.</p></div>`;
+  const year = r.scen.find(x => x.id === 'flat');
+  miniData.slab = { v: r.verdict, word, text: `${r.failed ? r.failed + ' rule' + (r.failed > 1 ? 's' : '') + ' fail' : 'flat price: ' + signed(year.profit)}` };
+}
+
+function renderGrade(s) {
+  const name = $('grade-name').value.trim();
+  links('grade', name, 'PSA 10');
+  const raw = num('grade-raw'), p10 = num('grade-10');
+  $('grade-9h').textContent = raw > 0 ? `Leave empty to use ${s.psa9Pct}% of the raw price: ${eur(raw * s.psa9Pct / 100)}.` : `Leave empty to use ${s.psa9Pct}% of the raw price.`;
+  $('grade-costh').textContent = `Leave empty to use ${eur(C.gradeCost(s))}: PSA fee plus postage both ways for ${s.batch} cards.`;
+  const out = $('r-grade');
+  if (!(raw > 0) || !(p10 > 0)) { out.innerHTML = empty('Type the raw card price and what a PSA 10 sells for.'); miniData.grade = null; return; }
+  const r = C.grade({ raw, psa10: p10, psa9: val('grade-9'), p10: val('grade-p', s.p10), cost: val('grade-cost'), channel: $('grade-ch').value }, s);
+  const word = { yes: 'Send it', maybe: 'Borderline', no: "Don't send" }[r.verdict];
+  const d = /^(\d{4})-(\d{2})-(\d{2})$/.exec($('grade-date').value);
+  const win = d ? C.readyWindow(new Date(+d[1], +d[2] - 1, +d[3])) : null;
+  out.innerHTML = slabCard({ v: r.verdict, word, name, cap: 'Expected profit', big: signed(r.profit), rows: [
+    ['Break-even PSA 10 price', eur(r.breakEven)],
+    [`Send only if a PSA 10 sells above`, eur(r.sendAbove)],
+    ['Expected profit on all costs', pct(r.margin), cls(r.margin)],
+    ['Compared with selling it raw now', signed(r.vsRaw), cls(r.vsRaw)],
+    ['Grading cost per card', eur(r.cost)],
+    win && ['Back from PSA', `${win[0].toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })} – ${day(win[1])}`]
+  ] }) + `<div class="more"><h3>What can happen</h3>${bars([
+      { label: `It gets a 10 (${pct(r.p)} chance)`, value: r.if10, note: `Sells for ${eur(p10)} via ${r.channel.short}` },
+      { label: `It gets a 9 (${pct(1 - r.p)} chance)`, value: r.if9, note: `Sells for ${eur(r.s9)}` },
+      { label: 'Expected, both together', value: r.profit, main: true }
+    ])}</div>
+    <div class="more"><h3>Keep in mind</h3>${marks([
+      ['warn', `Your money is locked for about five months while the card is at PSA.`],
+      ['warn', `So many cards get a 10 that a PSA 10 of a common card is not rare. Scarce version first.`],
+      ['ok', `CGC is cheaper, but its 10s sell for 15 to 25% less. Use it only for cards you keep.`]
+    ])}</div>`;
+  miniData.grade = { v: r.verdict, word, text: `${signed(r.profit)} · send above ${eur(r.sendAbove)}` };
+}
+
+function renderSettings(s) {
+  const pot = (s.budget - s.packs) / 2;
+  $('sum').innerHTML = [
+    [eur(s.packs), 'Packs, for fun'], [eur(pot), 'Trading pot a month'], [eur(pot), 'Holding pot a month'], [eur(C.gradeCost(s)), 'Grading per card']
+  ].map(([b, t]) => `<div><b>${b}</b><span>${t}</span></div>`).join('');
+}
+
+function mini() {
+  const m = miniData[current], el = $('mini');
+  const show = !!m && current !== 'settings';
+  el.hidden = !show;
+  document.body.classList.toggle('hasmini', show);
+  if (!show) return;
+  el.className = 'mini v-' + m.v;
+  el.innerHTML = `<b>${m.word}</b><span>${m.text}</span>`;
+}
+
+function render() {
+  const s = settings();
+  renderRaw(s); renderSlab(s); renderGrade(s); renderSettings(s);
+  ['raw', 'slab', 'grade'].forEach(v => { $(v + '-sample').hidden = !fields($('f-' + v)).every(isDefault); });
+  mini();
+}
+
+function route() {
+  const h = location.hash.slice(1);
+  current = VIEWS.includes(h) ? h : 'raw';
+  VIEWS.forEach(v => { $('v-' + v).hidden = v !== current; $('t-' + v).setAttribute('aria-current', v === current ? 'page' : 'false'); });
+  mini();
+}
+
+// When the local server (server.js) serves this page, settings are shared with its API through settings.json.
+const LOCAL = location.protocol === 'http:' && /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname);
+let pushTimer = 0;
+function pushSettings() {
+  if (!LOCAL) return;
+  clearTimeout(pushTimer);
+  pushTimer = setTimeout(() => {
+    const s = settings(), body = { account: s.account };
+    for (const k in C.DEFAULTS) if ($('s-' + k)) body[k] = s[k];
+    fetch('/api/settings', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).catch(() => {});
+  }, 400);
+}
+async function pullSettings() {
+  if (!LOCAL) return;
+  try {
+    const r = await fetch('/api/settings');
+    if (!r.ok) return;
+    const s = (await r.json()).settings;
+    $('s-biz').checked = s.account === 'business';
+    $('s-private').checked = s.account !== 'business';
+    for (const k in s) if ($('s-' + k)) $('s-' + k).value = s[k];
+    $('apinote').hidden = false;
+    save(); render();
+  } catch (e) { /* no local API: keep the settings saved in this browser */ }
+}
+const isSetting = e => /^s-/.test((e.target && e.target.id) || '');
+
+document.addEventListener('input', e => { save(); render(); if (isSetting(e)) pushSettings(); });
+document.addEventListener('change', e => { save(); render(); if (isSetting(e)) pushSettings(); });
+document.addEventListener('submit', e => e.preventDefault());
+document.addEventListener('click', e => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  if (b.dataset.sample) fields($('f-' + b.dataset.sample)).forEach(setDefault);
+  else if (b.dataset.clear) fields($('f-' + b.dataset.clear)).forEach(x => { if (x.type === 'radio') return; if (isBox(x)) x.checked = false; else if (x.tagName === 'SELECT') x.selectedIndex = 0; else if (x.type !== 'date') x.value = ''; });
+  else if (b.id === 'reset') { fields($('v-settings')).forEach(setDefault); pushSettings(); }
+  else if (b.id === 'to-grade') { $('grade-name').value = $('raw-name').value; $('grade-raw').value = $('raw-trend').value; location.hash = 'grade'; }
+  else if (b.id === 'mini') { $('r-' + current).scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' }); return; }
+  else return;
+  save(); render();
+});
+addEventListener('hashchange', route);
+
+restore();
+render();
+route();
+pullSettings();
+}
+</script>
+<script type="module">const h=self.claude?.hot,$=i=>document.getElementById(i),v=e=>/checkbox|radio/.test(e.type)?e.checked:e.value,was={},t={},L=new Promise(r=>addEventListener('DOMContentLoaded',r)).then(()=>document.querySelectorAll('input,textarea,select').forEach(e=>{if(/^[cr]|-o/.test(e.type)||!/[^a-z](file|select-m.*|pass(wd|words?|code|phrase|port)?|pwd|[a-z]*(secret|token)|(api|private)[\W_]*keys?|cc(n.*)?|(credit|debit)?card(n.*)?|cv[vc]|security[\W_]*(code|num.*)|ssn|iban|pin(code)?|t?otp|(account|routing)[\W_]*n(um(ber)?|o)|one-time)[^a-z]/i.test(['',e.type,e.id,e.name,e.autocomplete,e.ariaLabel,e.placeholder,e.labels?.[0]?.textContent,''].join().replace(/[A-Z]+/g,c=>' '+c)))was[e.id]=v(e)}));let n=0;for(const x of['keydown','pointerdown'])addEventListener(x,e=>e.isTrusted&&(n=0),true);addEventListener('input',e=>{t[e.target.id]=1;h?.snapshot(()=>({_:Object.keys(t).filter(i=>i in was&&$(i)).map(i=>[i,was[i],v($(i))]),n:n+1}))},true);h?.ready(async d=>{await L;if((n=d.n|0)<9)d._?.forEach(([i,a,b])=>{const e=$(i),c=e&&v(e);if(e&&was[i]===a&&c!==b)if(b===!!b)e.click();else if(e.value=b,e.value!==b)e.value=c;else for(const x of['input','change'])e.dispatchEvent(new Event(x,{bubbles:true}))})})</script>
+</body>
+</html>
