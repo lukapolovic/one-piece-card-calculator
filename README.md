@@ -12,48 +12,57 @@ It comes in three forms, all with the same formulas (`calc.js`) and settings:
 It does no price lookups. You (or an AI) supply the prices: recent **sold** prices from
 eBay.de and the Cardmarket trend price.
 
-You need Node.js 18 or newer. Nothing else is installed.
+## Requirements
+
+[Node.js](https://nodejs.org) 18 or newer, on macOS, Windows or Linux. There is nothing else to install:
+no `npm install` is needed.
+
+## Get it
+
+```bash
+git clone https://github.com/lukapolovic/one-piece-card-calculator.git
+```
+
+```bash
+cd one-piece-card-calculator
+```
+
+Or download the ZIP from GitHub and unpack it anywhere.
 
 ## Start it
 
-Double-click **Start calculator.command**, or run this in a terminal in this folder:
+Double-click the start file in the folder:
+
+- macOS: **Start calculator.command**
+- Windows: **Start calculator.bat**
+
+Or run this in a terminal in the folder, on any system:
 
 ```bash
 npm start
 ```
 
 The app opens at http://127.0.0.1:8787. Press Ctrl+C in the terminal to stop it.
-Use `npm run serve` to start without opening the browser, and `PORT=8788 npm run serve` for another port.
+Use `npm run serve` to start without opening the browser. To use another port, set the `PORT`
+environment variable, e.g. `PORT=8788 npm run serve` on macOS or Linux.
 
 The server only answers on your own computer (127.0.0.1).
 
 ## Use it with an AI
 
-### Claude Code
+The setup script finds the paths on your computer itself. Run it from the folder:
 
-Add the calculator as a tool once:
+| AI app | Command |
+|---|---|
+| Claude Code | `npm run setup:claude-code` |
+| Claude Desktop | `npm run setup:claude-desktop`, then quit and reopen Claude Desktop |
+| Any other MCP app | `npm run setup:mcp` shows the settings to paste in |
 
-```bash
-claude mcp add one-piece-cards -- /Users/Luka/.nvm/versions/node/v22.9.0/bin/node /Users/Luka/Documents/One_Piece_Cards_Calculator/mcp.js
-```
+Claude Code gets the tools in all your projects. For Claude Desktop the script adds them to its
+config file and keeps the old file as `.bak`. The AI app starts the MCP server itself, so you do not
+need `npm start` for it.
 
-### Claude Desktop
-
-Add this to `~/Library/Application Support/Claude/claude_desktop_config.json`, then restart Claude:
-
-```json
-{
-  "mcpServers": {
-    "one-piece-cards": {
-      "command": "/Users/Luka/.nvm/versions/node/v22.9.0/bin/node",
-      "args": ["/Users/Luka/Documents/One_Piece_Cards_Calculator/mcp.js"]
-    }
-  }
-}
-```
-
-The full path to `node` is needed because it comes from nvm. If you update Node, update this path (`which node` shows it).
-The MCP server does not need `npm start`; the AI starts it.
+Run the setup again if you move the folder or change your Node.js version, because it saves both paths.
 
 Then ask, for example: *"Find the last five sold prices of OP05-119 Luffy PSA 10 on eBay.de and check whether 280 EUR is a good price to flip."*
 
@@ -62,7 +71,7 @@ Tools: `check_raw_card`, `check_slab_flip`, `check_slab_hold`, `check_grading`, 
 ### Other AIs and scripts
 
 Start the server, then use the REST API below. `http://127.0.0.1:8787/openapi.json` describes it in the
-OpenAPI format that many AI tools accept. The AI has to run on this computer to reach it.
+OpenAPI format that many AI tools accept. The AI has to run on the same computer to reach it.
 
 ## REST API
 
@@ -91,6 +100,8 @@ curl "http://127.0.0.1:8787/api/slab?sales=148;152;155;145;150&ask=115&ship=5&sa
 curl -X POST http://127.0.0.1:8787/api/batch -H "Content-Type: application/json" -d '{"items":[{"type":"raw","name":"OP01-120 Shanks","trend":30,"ask":22.5},{"type":"grade","raw":30,"psa10":110}]}'
 ```
 
+On Windows PowerShell, use `curl.exe` and put the JSON in a file: `curl.exe -X POST ... -d "@cards.json"`.
+
 ### Fields
 
 | Check | Required | Optional |
@@ -117,8 +128,8 @@ Bad input gives status 400 and `{"error": "..."}` saying what to fix.
 ## Settings
 
 The web app's Settings tab, the API and the AI tools share the same settings when you run the app
-from this folder. Changes are saved in `settings.json`; it holds only what differs from the plan.
-Delete it, or press "Reset to plan defaults", to go back.
+from this folder. Changes are saved in `settings.json` next to the code; it holds only what differs
+from the plan and is not committed to git. Delete it, or press "Reset to plan defaults", to go back.
 
 ```bash
 curl -X PATCH http://127.0.0.1:8787/api/settings -H "Content-Type: application/json" -d '{"account":"business"}'
@@ -133,6 +144,8 @@ curl -X PATCH http://127.0.0.1:8787/api/settings -H "Content-Type: application/j
 | `api.js` | Input checks and answers for the API and the AI tools |
 | `server.js` | Local web server and REST API |
 | `mcp.js` | MCP server for AI assistants |
+| `setup-mcp.js` | Connects the MCP server to Claude Code, Claude Desktop or another MCP app |
+| `Start calculator.command`, `Start calculator.bat` | Double-click start files for macOS and Windows |
 | `test.js` | Checks the formulas against the plan's tables, the API and the MCP server: `npm test` |
 
 ## Good to know

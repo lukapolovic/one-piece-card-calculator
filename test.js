@@ -207,6 +207,13 @@ function rawGet(port, p, host) {
     mcp.close();
   }
 
+  console.log('\nSetup');
+  await test('setup-mcp finds the paths on this computer', () => {
+    const out = require('child_process').execFileSync(process.execPath, [path.join(__dirname, 'setup-mcp.js')], { encoding: 'utf8' });
+    assert.ok(out.includes(path.join(__dirname, 'mcp.js')), 'path to mcp.js');
+    assert.ok(out.includes(process.execPath), 'path to node');
+  });
+
   console.log(`\nAll ${passed} checks passed.`);
 })()
   .catch(e => {

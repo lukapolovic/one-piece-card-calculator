@@ -12,6 +12,9 @@
     "start": "node server.js --open",
     "serve": "node server.js",
     "mcp": "node mcp.js",
+    "setup:mcp": "node setup-mcp.js",
+    "setup:claude-code": "node setup-mcp.js --claude-code",
+    "setup:claude-desktop": "node setup-mcp.js --claude-desktop",
     "test": "node test.js"
   },
   "engines": {

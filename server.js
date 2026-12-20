@@ -126,17 +126,26 @@ function createServer() {
   });
 }
 
+// Open the app in the default browser on macOS, Windows or Linux.
+function openBrowser(url) {
+  const { spawn } = require('child_process');
+  const [cmd, args] = process.platform === 'darwin' ? ['open', [url]] : process.platform === 'win32' ? ['cmd', ['/c', 'start', '', url]] : ['xdg-open', [url]];
+  const child = spawn(cmd, args, { stdio: 'ignore', detached: true });
+  child.on('error', () => console.log(`Open ${url} in your browser.`));
+  child.unref();
+}
+
 if (require.main === module) {
   const server = createServer();
   server.on('error', e => {
-    if (e.code === 'EADDRINUSE') console.error(`Port ${PORT} is in use. Is the calculator already running? Or start it with PORT=8788 node server.js`);
+    if (e.code === 'EADDRINUSE') console.error(`Port ${PORT} is in use. Is the calculator already running? Or set the PORT environment variable to another port, e.g. 8788`);
     else console.error(e);
     process.exit(1);
   });
   server.listen(PORT, HOST, () => {
     const url = `http://${HOST === '0.0.0.0' ? '127.0.0.1' : HOST}:${PORT}`;
     console.log(`One Piece card calculator is running.\n  App:  ${url}\n  API:  ${url}/api\n  Spec: ${url}/openapi.json\nPress Ctrl+C to stop.`);
-    if (process.argv.includes('--open') && process.platform === 'darwin') require('child_process').spawn('open', [url], { stdio: 'ignore', detached: true }).unref();
+    if (process.argv.includes('--open')) openBrowser(url);
   });
 }
 
