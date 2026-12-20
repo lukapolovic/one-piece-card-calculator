@@ -36,7 +36,7 @@ function build() {
   fs.cpSync(SOURCE, BUILT, { recursive: true });
   const lib = path.join(BUILT, 'scripts', 'lib');
   fs.mkdirSync(lib, { recursive: true });
-  for (const f of ['calc.js', 'report.js', 'api.js']) fs.copyFileSync(path.join(__dirname, f), path.join(lib, f));
+  for (const f of ['calc.js', 'report.js', 'api.js', 'soldcomps.js']) fs.copyFileSync(path.join(__dirname, f), path.join(lib, f));
   fs.mkdirSync(path.join(BUILT, 'references'), { recursive: true });
   fs.writeFileSync(path.join(BUILT, 'references', 'fields.md'), fieldsPage());
 }

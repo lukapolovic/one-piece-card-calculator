@@ -7,6 +7,7 @@ const fs = require('fs');
 const path = require('path');
 const Calc = require('./calc.js');
 const Report = require('./report.js');
+const Sold = require('./soldcomps.js');
 
 const SETTINGS_FILE = process.env.CARD_CALC_SETTINGS || path.join(__dirname, 'settings.json');
 
@@ -538,6 +539,37 @@ function report(body, save) {
   });
 }
 
+/* ---------- sold prices from eBay, through SoldComps ---------- */
+
+function wordList(v) {
+  if (v == null || v === '') return [];
+  const list = Array.isArray(v) ? v : String(v).split(/[,;\s]+/);
+  return list.map(x => String(x).trim()).filter(Boolean).slice(0, 8);
+}
+
+// input: {code, name, version, grade, language, site, exclude, refresh}
+async function soldPrices(input) {
+  if (input == null || typeof input !== 'object' || Array.isArray(input)) throw new ApiError('Input must be a JSON object');
+  const want = {
+    code: text(input, 'code'),
+    name: text(input, 'name'),
+    version: oneOf(input, 'version', VERSION_IDS, ''),
+    grade: text(input, 'grade') || 'PSA 10',
+    language: oneOf(input, 'language', ['en', 'ja'], 'en'),
+    site: oneOf(input, 'site', ['de', 'us'], 'de'),
+    exclude: wordList(input.exclude),
+    refresh: bool(input, 'refresh'),
+    today: today()
+  };
+  if (!want.code) throw new ApiError('"code" is required, e.g. "OP06-119"');
+  try {
+    return await Sold.lookup(want);
+  } catch (e) {
+    if (e instanceof Sold.SoldError) throw new ApiError(e.message, e.status);
+    throw e;
+  }
+}
+
 /* ---------- descriptions for AI tools and OpenAPI ---------- */
 
 const P = {
@@ -669,6 +701,21 @@ const REPORT_SCHEMA = {
   required: ['check', 'card']
 };
 
+const SOLD_SCHEMA = {
+  type: 'object',
+  properties: {
+    code: { type: 'string', description: 'Card code, e.g. "OP06-119".' },
+    name: { type: 'string', description: 'Character, e.g. "Sanji". Optional, only echoed back.' },
+    version: { type: 'string', enum: VERSION_IDS, description: `Version, so other artworks with the same code are left out: ${Calc.VERSIONS.map(v => `${v.id} = ${v.name}`).join(', ')}. Without it, artworks may be mixed.` },
+    grade: { type: 'string', description: 'Grade, e.g. "PSA 10" (default), "PSA 9", "BGS 9.5" or "CGC 10".' },
+    language: { type: 'string', enum: ['en', 'ja'], description: 'Card language. Default en.' },
+    site: { type: 'string', enum: ['de', 'us'], description: 'de = eBay.de in EUR (default; it also lists many sellers from abroad). us = eBay.com, converted at the ECB rate of the day.' },
+    exclude: { type: 'array', items: { type: 'string' }, maxItems: 8, description: 'Extra words to leave out, e.g. ["op11"] for a reprint with the same code. Optional.' },
+    refresh: { type: 'boolean', description: 'Ask SoldComps again even if this card was looked up in the last 12 hours. Costs credits. Default false.' }
+  },
+  required: ['code']
+};
+
 const objectSchema = sch => ({ type: 'object', properties: sch.properties, required: sch.required });
 
 function mcpTools() {
@@ -684,6 +731,11 @@ function mcpTools() {
     inputSchema: REPORT_SCHEMA
   });
   tools.push({
+    name: 'find_sold_prices',
+    description: 'Look up recent eBay SOLD prices of one graded One Piece card through SoldComps.io: the last five sales in EUR (newest first), how many sold in the last 30 days, and every listing used or left out with the reason. Pass the answer\'s "sales" and "sales30" to check_slab_flip, check_slab_hold or make_card_report, or its "average" as psa10 to check_grading. Uses SoldComps credits (2,000 free a month, about 120 a lookup); the same card again within 12 hours is free. Needs the user\'s SoldComps key in the calculator\'s .env file.',
+    inputSchema: SOLD_SCHEMA
+  });
+  tools.push({
     name: 'get_settings',
     description: 'Show the rules and fees the calculator uses (eBay account type, fees, grading cost, budget) and what each one means.',
     inputSchema: { type: 'object', properties: {} }
@@ -692,17 +744,18 @@ function mcpTools() {
 }
 
 const TOOL_TYPES = Object.fromEntries(Object.entries(SCHEMAS).map(([type, sch]) => [sch.tool, type]));
-const isTool = name => name in TOOL_TYPES || ['check_cards_batch', 'make_card_report', 'get_settings'].includes(name);
+const isTool = name => name in TOOL_TYPES || ['check_cards_batch', 'make_card_report', 'find_sold_prices', 'get_settings'].includes(name);
 
 function callTool(name, args) {
   if (name === 'get_settings') return settingsInfo();
   if (name === 'check_cards_batch') return batch(args);
   if (name === 'make_card_report') return report(args, true);
+  if (name === 'find_sold_prices') return soldPrices(args || {}); // a promise: it asks SoldComps
   if (TOOL_TYPES[name]) return evaluate(TOOL_TYPES[name], args || {});
   throw new ApiError(`Unknown tool ${JSON.stringify(name)}`);
 }
 
-const ABOUT = 'Checks whether a One Piece TCG card is worth buying, grading or holding, using the owner\'s trading plan (20 Dec 2026). All money is in EUR, before tax. It does no price lookups: send recent SOLD prices from eBay.de and the Cardmarket trend price. Answers are calculations, not financial advice.';
+const ABOUT = 'Checks whether a One Piece TCG card is worth buying, grading or holding, using the owner\'s trading plan (20 Dec 2026). All money is in EUR, before tax. The checks need recent SOLD prices from eBay.de and the Cardmarket trend price. find_sold_prices (GET /api/sold) gets the eBay sold prices of graded cards through SoldComps.io when a key is set. Answers are calculations, not financial advice.';
 
 function index() {
   return {
@@ -713,6 +766,8 @@ function index() {
       { method: 'POST', path: '/api/batch', does: 'Check up to 200 cards at once: {"items": [{"type": "raw", "trend": 30, "ask": 22.5}, ...]}' },
       { method: 'POST', path: '/api/report', does: 'Full report on one card: {"check": "hold", "card": {...}}. Add "save": true to keep it as an HTML file.' },
       { method: 'GET', path: '/api/reports', does: 'The saved HTML reports.' },
+      { method: 'GET', path: '/api/sold', does: 'Recent eBay sold prices of one graded card, through SoldComps: ?code=OP06-119&version=sa&grade=PSA 10. Uses credits.' },
+      { method: 'GET', path: '/api/sold/status', does: 'Whether a SoldComps key is set and how many credits are left. Free.' },
       { method: 'GET', path: '/api/settings', does: 'Rules and fees in use, with descriptions.' },
       { method: 'PATCH', path: '/api/settings', does: 'Change some settings, e.g. {"account": "business"}. Saved in settings.json.' },
       { method: 'DELETE', path: '/api/settings', does: 'Go back to the plan defaults.' },
@@ -753,6 +808,14 @@ function openapi(serverUrl) {
       responses: { 200: ok, 400: error }
     }
   };
+  paths['/api/sold'] = {
+    get: {
+      operationId: 'find_sold_prices', summary: 'Recent eBay sold prices of one graded card, through SoldComps.io. Uses credits.',
+      parameters: Object.entries(SOLD_SCHEMA.properties).map(([name, schema]) => ({ name, in: 'query', required: SOLD_SCHEMA.required.includes(name), schema: schema.type === 'array' ? { type: 'string' } : schema, description: schema.description })),
+      responses: { 200: ok, 400: error, 502: error }
+    }
+  };
+  paths['/api/sold/status'] = { get: { operationId: 'sold_status', summary: 'Whether a SoldComps key is set and how many credits are left.', responses: { 200: ok } } };
   paths['/api/settings'] = {
     get: { operationId: 'get_settings', summary: 'Rules and fees in use, with descriptions.', responses: { 200: ok } },
     patch: {
@@ -770,4 +833,6 @@ function openapi(serverUrl) {
   };
 }
 
-module.exports = { ApiError, evaluate, batch, report, buildReport, reportPage, listReports, readReport, settings, settingsInfo, saveSettings, resetSettings, mcpTools, callTool, isTool, index, openapi, ABOUT, SETTINGS_FILE };
+const soldStatus = () => Sold.status();
+
+module.exports = { ApiError, soldPrices, soldStatus, evaluate, batch, report, buildReport, reportPage, listReports, readReport, settings, settingsInfo, saveSettings, resetSettings, mcpTools, callTool, isTool, index, openapi, ABOUT, SETTINGS_FILE };

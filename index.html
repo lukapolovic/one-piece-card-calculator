@@ -125,6 +125,14 @@ ul.list li{display:flex;gap:10px;align-items:flex-start}
 .src li{margin-bottom:4px}
 
 .reportbtn{margin-top:14px;width:100%;justify-content:center}
+.sold{display:grid;gap:8px;padding:12px 14px;border-radius:12px;background:var(--panel)}
+.sold .row{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center}
+.sold small{color:var(--soft);font-size:14px;line-height:1.35}
+.sold small.bad{color:var(--red)}
+.sold details summary{cursor:pointer;font-weight:600;min-height:32px}
+.sold ol{margin:6px 0 0;padding-left:20px;display:grid;gap:4px;font-size:14px}
+.sold ol a{word-break:break-word}
+.sold .gone{color:var(--soft)}
 @media print{.top,footer,.mini,.rp-noprint{display:none!important}}
 
 /* Mobile verdict bar */
@@ -219,13 +227,14 @@ footer p{margin:0;max-width:75ch}
         </div>
         <small>In €, newest first. Use sold prices of the same version, language and grade, not asking prices.</small>
       </div>
+      <div class="sold wide" id="slab-sold" hidden><div class="row"><button type="button" id="slab-fetch">Fill in from eBay sold</button><small id="slab-soldmsg">Uses the card code, version and grade above.</small></div><div id="slab-soldlist"></div></div>
       <label class="check f wide"><input type="checkbox" id="slab-guess"> These prices are not confirmed sales</label>
       <label class="f"><span>Asking price</span><div class="in"><input id="slab-ask" inputmode="decimal" value="115"><i>€</i></div></label>
       <label class="f"><span>Postage to you</span><div class="in"><input id="slab-ship" inputmode="decimal" value="5"><i>€</i></div></label>
       <label class="f"><span>Sales in the last 30 days</span><div class="in"><input id="slab-n30" inputmode="numeric" value="6"></div><small>All sales of this card and grade.</small></label>
       <label class="check f"><input type="checkbox" id="slab-out"> Seller is outside the EU</label>
 
-      <label class="f holdonly"><span>Version</span><div class="in"><select id="slab-rarity"></select><i>▾</i></div><small>A star above the rarity means alternate art (from OP-04), not Secret Rare.</small></label>
+      <label class="f"><span>Version</span><div class="in"><select id="slab-rarity"></select><i>▾</i></div><small>A star above the rarity means alternate art (from OP-04), not Secret Rare.</small></label>
       <label class="f"><span>Set came out</span><div class="in"><input type="month" id="slab-rel" value="2026-08" placeholder="2026-08"></div></label>
       <label class="check f holdonly"><input type="checkbox" id="slab-pop" checked> Popular character</label>
       <label class="f holdonly"><span>PSA 9 of the same card sells for</span><div class="in"><input id="slab-psa9" inputmode="decimal" placeholder="Optional"><i>€</i></div><small>A 9 often costs about half of a 10.</small></label>
@@ -265,6 +274,7 @@ footer p{margin:0;max-width:75ch}
       <label class="f"><span>Raw card price</span><div class="in"><input id="grade-raw" inputmode="decimal" value="30"><i>€</i></div><small>What you paid, or its trend price.</small></label>
       <label class="f"><span>PSA 10 sells for</span><div class="in"><input id="grade-10" inputmode="decimal" value="110"><i>€</i></div><small>Average of recent sold PSA 10s.</small></label>
       <label class="check f"><input type="checkbox" id="grade-guess"> PSA 10 price is not confirmed</label>
+      <div class="sold wide" id="grade-sold" hidden><div class="row"><label class="f" style="flex:1 1 200px"><span>Version</span><div class="in"><select id="grade-rarity"></select><i>▾</i></div></label><button type="button" id="grade-fetch">Fill in PSA 10 price from eBay sold</button></div><small id="grade-soldmsg">Uses the card code in Card above, e.g. OP06-118.</small><div id="grade-soldlist"></div></div>
       <label class="f"><span>PSA 9 sells for</span><div class="in"><input id="grade-9" inputmode="decimal"><i>€</i></div><small id="grade-9h">Leave empty to use 90% of the raw price.</small></label>
       <label class="f"><span>Chance of a 10</span><div class="in"><input id="grade-p" inputmode="decimal" value="87"><i>%</i></div><small>87 of 100 One Piece cards sent to PSA get a 10. Lower it for worn or off-centre cards.</small></label>
       <label class="f"><span>Grading cost per card</span><div class="in"><input id="grade-cost" inputmode="decimal"><i>€</i></div><small id="grade-costh">Leave empty to use Settings.</small></label>
@@ -399,6 +409,7 @@ $('sfields').innerHTML = SETTINGS.map(([title, list]) => `<fieldset><legend>${ti
   `<label class="f"><span>${label}</span><div class="in"><input id="s-${k}" inputmode="decimal" value="${C.DEFAULTS[k]}"><i>${unit}</i></div></label>`).join('')}</div></fieldset>`).join('');
 
 $('slab-rarity').innerHTML = '<option value="">Choose</option>' + C.VERSIONS.map(v => `<option value="${v.id}"${v.id === 'sp' ? ' selected' : ''}>${v.name}</option>`).join('');
+$('grade-rarity').innerHTML = '<option value="">Choose</option>' + C.VERSIONS.map(v => `<option value="${v.id}">${v.name}</option>`).join('');
 
 { const t = today(); $('grade-date').value = `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')}`; $('grade-date').defaultValue = $('grade-date').value; }
 
@@ -744,6 +755,59 @@ async function pullSettings() {
 }
 const isSetting = e => /^s-/.test((e.target && e.target.id) || '');
 
+/* Sold prices from eBay through SoldComps, only when the app runs on this computer with a key in .env. */
+const CODE = /\b(OP|EB|ST|PRB)\s*-?\s*(\d{2})\s*-\s*(\d{3})\b|\bP-\d{3}\b/i;
+const codeOf = name => { const m = CODE.exec(name || ''); return m ? (m[1] ? `${m[1]}${m[2]}-${m[3]}` : m[0]).toUpperCase() : ''; };
+function soldList(r) {
+  const row = x => `<li${x.reason ? ' class="gone"' : ''}>${esc(x.date)} · <b>${eur(x.priceEur)}</b>${x.currency !== 'EUR' ? ` (${x.currency} ${x.price})` : ''} · <a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.title)}</a>${x.reason ? ` · <i>${esc(x.reason)}</i>` : ''}</li>`;
+  return `<details><summary>${r.salesFound} sale${r.salesFound === 1 ? '' : 's'} used${r.skipped.length ? `, ${r.skipped.length} left out` : ''}</summary>
+    ${r.used.length ? `<ol>${r.used.map(row).join('')}</ol>` : ''}${r.skipped.length ? `<p class="hint">Left out:</p><ol>${r.skipped.map(row).join('')}</ol>` : ''}
+    <ul class="list" style="margin-top:8px">${r.warnings.map(w => `<li><span class="mk warn">!</span><span>${esc(w)}</span></li>`).join('')}</ul></details>
+    <small><a href="${esc(r.sourceUrl)}" target="_blank" rel="noopener">${esc(r.source)}</a> · ${esc(r.site)} · ${r.fromCache ? 'saved answer from today, no credits used' : r.credits && r.credits.remaining != null ? `${r.credits.charged} credits used, ${r.credits.remaining} left` : 'checked ' + esc(r.checked)}</small>`;
+}
+async function fetchSold(p) {
+  const msg = $(p + '-soldmsg'), list = $(p + '-soldlist'), btn = $(p + '-fetch');
+  const name = $(p + '-name').value;
+  const code = codeOf(name);
+  msg.className = '';
+  if (!code) { msg.className = 'bad'; msg.textContent = 'Type the card code in Card first, e.g. OP06-119 Sanji.'; return; }
+  const grade = p === 'grade' ? 'PSA 10' : $('slab-grade').value;
+  if (!grade) { msg.className = 'bad'; msg.textContent = 'Choose a grade first.'; return; }
+  const q = new URLSearchParams({ code, grade, version: $(p + '-rarity').value, language: /\b(japanese|jp|jpn)\b/i.test(name) ? 'ja' : 'en' });
+  btn.disabled = true; msg.textContent = 'Looking up eBay sold listings…'; list.innerHTML = '';
+  try {
+    const res = await fetch('/api/sold?' + q);
+    const r = await res.json();
+    if (!res.ok) throw new Error(r.error || 'The lookup failed.');
+    if (p === 'slab') {
+      [1, 2, 3, 4, 5].forEach(k => { $('slab-s' + k).value = r.sales[k - 1] != null ? r.sales[k - 1] : ''; });
+      $('slab-n30').value = r.sales30;
+      $('slab-guess').checked = false;
+    } else if (r.average != null) {
+      $('grade-10').value = r.average;
+      $('grade-n30').value = r.sales30;
+      $('grade-guess').checked = false;
+    }
+    msg.textContent = r.salesFound
+      ? `Filled in ${p === 'slab' ? `the last ${r.sales.length} sale${r.sales.length === 1 ? '' : 's'}` : `the average of the last ${r.sales.length}`} and ${r.sales30} sale${r.sales30 === 1 ? '' : 's'} in 30 days (${r.grade}, ${r.version}). Check the list below.`
+      : `No sold ${r.grade} of exactly this card in 90 days. Nothing was filled in.`;
+    list.innerHTML = soldList(r);
+    save(); render();
+  } catch (e) {
+    msg.className = 'bad'; msg.textContent = e.message;
+  } finally { btn.disabled = false; }
+}
+async function soldSetup() {
+  if (!LOCAL) return;
+  try {
+    const s = await (await fetch('/api/sold/status')).json();
+    ['slab', 'grade'].forEach(p => {
+      $(p + '-sold').hidden = false;
+      if (!s.keySet) { $(p + '-fetch').disabled = true; $(p + '-soldmsg').textContent = 'Put your SoldComps key in the .env file in the calculator folder, then reload this page, to fill in sold prices automatically.'; }
+    });
+  } catch (e) { /* older server: no lookups */ }
+}
+
 document.addEventListener('input', e => { save(); render(); if (isSetting(e)) pushSettings(); });
 document.addEventListener('change', e => { save(); render(); if (isSetting(e)) pushSettings(); });
 document.addEventListener('submit', e => e.preventDefault());
@@ -751,6 +815,7 @@ document.addEventListener('click', e => {
   const b = e.target.closest('button');
   if (!b) return;
   if (b.dataset.report) { makeReport(b.dataset.report); return; }
+  if (b.id === 'slab-fetch' || b.id === 'grade-fetch') { fetchSold(b.id.split('-')[0]); return; }
   if (b.id === 'rp-print') { print(); return; }
   if (b.id === 'rp-delete') {
     if (!b.dataset.sure) { b.dataset.sure = '1'; b.textContent = 'Delete for good?'; return; }
@@ -774,6 +839,7 @@ document.querySelectorAll('details.extra').forEach(d => { d.open = !fields(d).ev
 render();
 route();
 pullSettings();
+soldSetup();
 }
 </script>
 <script type="module">const h=self.claude?.hot,$=i=>document.getElementById(i),v=e=>/checkbox|radio/.test(e.type)?e.checked:e.value,was={},t={},L=new Promise(r=>addEventListener('DOMContentLoaded',r)).then(()=>document.querySelectorAll('input,textarea,select').forEach(e=>{if(/^[cr]|-o/.test(e.type)||!/[^a-z](file|select-m.*|pass(wd|words?|code|phrase|port)?|pwd|[a-z]*(secret|token)|(api|private)[\W_]*keys?|cc(n.*)?|(credit|debit)?card(n.*)?|cv[vc]|security[\W_]*(code|num.*)|ssn|iban|pin(code)?|t?otp|(account|routing)[\W_]*n(um(ber)?|o)|one-time)[^a-z]/i.test(['',e.type,e.id,e.name,e.autocomplete,e.ariaLabel,e.placeholder,e.labels?.[0]?.textContent,''].join().replace(/[A-Z]+/g,c=>' '+c)))was[e.id]=v(e)}));let n=0;for(const x of['keydown','pointerdown'])addEventListener(x,e=>e.isTrusted&&(n=0),true);addEventListener('input',e=>{t[e.target.id]=1;h?.snapshot(()=>({_:Object.keys(t).filter(i=>i in was&&$(i)).map(i=>[i,was[i],v($(i))]),n:n+1}))},true);h?.ready(async d=>{await L;if((n=d.n|0)<9)d._?.forEach(([i,a,b])=>{const e=$(i),c=e&&v(e);if(e&&was[i]===a&&c!==b)if(b===!!b)e.click();else if(e.value=b,e.value!==b)e.value=c;else for(const x of['input','change'])e.dispatchEvent(new Event(x,{bubbles:true}))})})</script>

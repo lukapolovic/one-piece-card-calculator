@@ -13,6 +13,10 @@ const { spawn } = require('child_process');
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'card-calc-'));
 process.env.CARD_CALC_SETTINGS = path.join(tmp, 'settings.json');
 process.env.CARD_CALC_REPORTS = path.join(tmp, 'reports');
+// A made-up key in a file of its own: the tests never read your .env or ask SoldComps.
+process.env.CARD_CALC_ENV = path.join(tmp, 'test.env');
+process.env.CARD_CALC_CACHE = path.join(tmp, 'cache');
+delete process.env.SOLDCOMPS_API_KEY;
 const api = require('./api.js');
 const { createServer } = require('./server.js');
 
@@ -354,12 +358,17 @@ function rawGet(port, p, host) {
       assert.equal(init.result.protocolVersion, '2025-06-18');
       mcp.notify('notifications/initialized');
       const names = (await mcp.call('tools/list', {})).result.tools.map(t => t.name);
-      assert.deepEqual(names, ['check_raw_card', 'check_slab_flip', 'check_slab_hold', 'check_grading', 'check_cards_batch', 'make_card_report', 'get_settings']);
+      assert.deepEqual(names, ['check_raw_card', 'check_slab_flip', 'check_slab_hold', 'check_grading', 'check_cards_batch', 'make_card_report', 'find_sold_prices', 'get_settings']);
     });
     await test('call check_raw_card', async () => {
       const r = (await mcp.call('tools/call', { name: 'check_raw_card', arguments: { trend: 30, ask: 22.5 } })).result;
       assert.equal(r.isError, false);
       assert.equal(r.structuredContent.verdict, 'buy');
+    });
+    await test('find_sold_prices without a key says where the key goes', async () => {
+      const r = (await mcp.call('tools/call', { name: 'find_sold_prices', arguments: { code: 'OP06-118', version: 'sa' } })).result;
+      assert.equal(r.isError, true);
+      assert.match(r.content[0].text, /\.env/);
     });
     await test('bad arguments come back as a tool error, unknown tools as a protocol error', async () => {
       const bad = (await mcp.call('tools/call', { name: 'check_grading', arguments: { raw: 30 } })).result;
@@ -409,6 +418,109 @@ function rawGet(port, p, host) {
     assert.match(concern('hold', { ...sanji, reprint: 'confirmed', unconfirmed: true }), /reprint or restock is confirmed/);
     assert.match(concern('hold', { ...HOLD, popular: false }), /Not marked as a popular character/);
   });
+  console.log('\nSold prices (a fake SoldComps, no credits used)');
+  {
+    const Sold = require('./soldcomps.js');
+    const KEY = 'sh_test_not_a_real_key_123';
+    const item = (title, value, date, extra = {}) => Object.assign({ item_id: String(Math.random()).slice(2), title, sold_price: { value, currency: 'EUR' }, sold_at: date, buying_format: 'auction', best_offer_accepted: false, best_offer_price_known: true, url: 'https://www.ebay.de/itm/1', flags: [] }, extra);
+    const ZORO = [
+      item('One Piece Roronoa Zoro SEC OP06-118 PSA 10 Gem Mint Japanese #758e', 75.49, '2026-12-17'),
+      item('2023 One Piece JPN Roronoa Zoro Secret Rare Alternative Art #OP06-118 PSA 10', 96.09, '2026-12-16'),
+      item('2024 One Piece Roronoa Zoro #OP06-118 Alternate Art Wings of the Captain PSA 10', 196.4, '2026-12-16'),
+      item('RORONOA ZORO ONE PIECE OP06-118 2024 OP06 HOLO ENGL PSA 10', 55.41, '2026-12-13'),
+      item('One Piece 2025 Roronoa Zoro OP06-118 Japanese 2nd Anniversary Set GEM MT PSA 10', 215.15, '2026-12-12'),
+      item('Roronoa Zoro OP06-118 Alt Art PSA 10 lot of 2', 380, '2026-12-11', { flags: ['lot'] }),
+      item('Roronoa Zoro OP06-118 Alternate Art PSA 10', 250, '2026-12-10', { best_offer_accepted: true, best_offer_price_known: false }),
+      item('Roronoa Zoro OP06-118 Alternate Art PSA 9', 120, '2026-12-09'),
+      item('Roronoa Zoro OP11 reprint OP06-118 Alt Art PSA 10', 90, '2026-12-08'),
+      item('PSA 10 GEM MINT Roronoa Zoro OP06-118 Wings Of The Captain Alt Art One Piece', 334.68, '2026-11-22'),
+      item('One Piece Roronoa Zoro Op06 118 Alternate Art PSA 10 Gem Mint', 225.46, '2026-11-22'),
+      item('Bandai PSA 10 Roronoa Zoro OP06-118 Wings of the Captain Alt Art SEC EN', 66.94, '2026-11-19'),
+      item('Roronoa Zoro Alternate Art OP06-118 Wings of the Captain PSA 10', 278.9, '2026-11-17')
+    ];
+    const calls = [];
+    let answer = () => ({ status: 200, body: { query: 'x', site: 'EBAY_DE', count: ZORO.length, returned: ZORO.length, credits: { charged: 33, remaining: 1967 }, items: ZORO } });
+    Sold.setFetch(async (url, opt) => {
+      calls.push({ url: String(url), auth: opt.headers.Authorization });
+      if (String(url).startsWith('https://api.frankfurter.dev/')) return { ok: true, status: 200, json: async () => ({ date: '2026-12-18', rates: { EUR: 0.9 } }) };
+      const { status, body } = answer(String(url));
+      return { ok: status < 300, status, json: async () => body };
+    });
+    const want = { code: 'op06-118', name: 'Zoro', version: 'sa', grade: 'PSA 10', today: new Date(2026, 11, 20) };
+    try {
+      await test('without a key nothing is sent and the answer says where the key goes', async () => {
+        assert.equal((await Sold.status()).keySet, false);
+        await assert.rejects(Sold.lookup(want), /\.env/);
+        assert.equal(calls.length, 0);
+      });
+      fs.writeFileSync(process.env.CARD_CALC_ENV, `# comment\nOTHER=1\nSOLDCOMPS_API_KEY="${KEY}"\n`);
+      let r;
+      await test('keeps only English PSA 10 alternate arts of OP06, newest first, in EUR', async () => {
+        r = await Sold.lookup(want);
+        assert.deepEqual(r.sales, [196.4, 334.68, 225.46, 66.94, 278.9]);
+        assert.equal(r.sales30, 3);
+        assert.equal(r.salesFound, 5);
+        const reasons = r.skipped.map(x => x.reason).join(' | ');
+        for (const why of ['Japanese card', 'does not say alternate art', 'several cards sold together', 'real price hidden', 'not a PSA 10', 'another set (OP11)']) assert.ok(reasons.includes(why), why);
+        assert.equal(r.skipped.length, 8);
+      });
+      await test('the key goes only into the header, never into the address or the answer', async () => {
+        const c = calls.find(x => x.url.includes('/v1/sold'));
+        assert.equal(c.auth, `Bearer ${KEY}`);
+        assert.ok(!c.url.includes(KEY));
+        const q = new URL(c.url).searchParams;
+        assert.equal(q.get('q'), 'OP06-118 "psa 10" -japanese -jp -manga');
+        assert.equal(q.get('site'), 'EBAY_DE');
+        assert.ok(!JSON.stringify(r).includes(KEY));
+      });
+      await test('the same card again within 12 hours costs nothing', async () => {
+        const before = calls.length;
+        const again = await Sold.lookup(want);
+        assert.equal(calls.length, before);
+        assert.equal(again.fromCache, true);
+        assert.deepEqual(again.sales, r.sales);
+      });
+      await test('eBay.com prices are converted at the ECB rate', async () => {
+        answer = () => ({ status: 200, body: { count: 1, returned: 1, items: [Object.assign(item('Roronoa Zoro OP06-118 Alternate Art PSA 10', 200, '2026-12-15'), { sold_price: { value: 200, currency: 'USD' } })] } });
+        const us = await Sold.lookup(Object.assign({}, want, { site: 'us' }));
+        assert.deepEqual(us.sales, [180]);
+        assert.equal(us.dollarRate.eurPerUsd, 0.9);
+      });
+      await test('a refused key gives a plain message without the key', async () => {
+        answer = () => ({ status: 401, body: { error: { code: 'unauthorized' } } });
+        const e = await Sold.lookup(Object.assign({}, want, { refresh: true })).catch(x => x);
+        assert.match(e.message, /refused the key/);
+        assert.ok(!e.message.includes(KEY));
+        const st = await Sold.status();
+        assert.equal(st.keySet, true);
+        assert.equal(st.keyWorks, false);
+      });
+      await test('the sales go straight into the hold check', async () => {
+        const h = api.evaluate('hold', { sales: r.sales, sales30: r.sales30, ask: 180, rarity: 'sa', popular: true, released: '2024-03' });
+        assert.ok(h.average > 0 && h.salesUsed === 4);
+        assert.deepEqual(h.salesLeftOut, [334.68]); // far above the middle sale, as the outlier rule says
+      });
+      await test('the local server refuses lookups started by other websites', async () => {
+        const srv = createServer();
+        await new Promise(res => srv.listen(0, '127.0.0.1', res));
+        try {
+          const base = `http://127.0.0.1:${srv.address().port}`;
+          const before = calls.length;
+          const cross = await fetch(`${base}/api/sold?code=OP06-118`, { headers: { 'Sec-Fetch-Site': 'cross-site' } });
+          assert.equal(cross.status, 403);
+          assert.equal(calls.length, before);
+          const bad = await fetch(`${base}/api/sold?code=Zoro`);
+          assert.equal(bad.status, 400);
+          assert.equal((await (await fetch(`${base}/api/sold/status`)).json()).keySet, true);
+        } finally {
+          srv.close();
+        }
+      });
+    } finally {
+      fs.rmSync(process.env.CARD_CALC_ENV, { force: true });
+    }
+  }
+
   console.log('\nSetup');
   await test('setup-mcp finds the paths on this computer', () => {
     const out = require('child_process').execFileSync(process.execPath, [path.join(__dirname, 'setup-mcp.js')], { encoding: 'utf8' });

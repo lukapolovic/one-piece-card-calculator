@@ -51,10 +51,24 @@ gives:
 - What copies sold for on Cardmarket per day. All languages and conditions are mixed, so use it only as a finding.
 - A PSA 10 price in USD. That is an index, not a sale, so it counts as unconfirmed.
 
-**Sold prices of graded cards usually have to come from the user.** eBay's sold listings needed a
-sign-in, and Cardmarket and PriceCharting refused automated reading. Try a site once if you have a
-browser the user is signed in to. Otherwise ask straight away, with links filled in so it takes them a
-minute:
+**Sold prices of graded cards: look them up with SoldComps first.**
+
+- If the tool `find_sold_prices` is available (from the `one-piece-cards` server), call it with `code`,
+  `version` (the same ids as `rarity`, e.g. `sa` for alternate art), `grade` and `language`. It returns
+  the last five sold prices in EUR (`sales`), the sales in the last 30 days (`sales30`) and their
+  `average`, and lists every listing it used or left out with the reason. Pass `sales` and `sales30`
+  straight on, or `average` as `psa10` for a grading check. Each lookup uses about 120 of the user's
+  2,000 monthly SoldComps credits, so look up each card once: the same card again within 12 hours is free.
+- Otherwise, if the SoldComps connector's `get_sold_comps` tool is available, call it with an eBay
+  search such as `OP06-118 "psa 10" -japanese -manga` and `site: "de"`. It is free for 5 lookups a day.
+  Keep only listings whose title fits exactly this version, language and grade, newest first.
+- Read the list before you use it. The card is matched by the listing title, so drop a sale that names
+  another artwork, set, language or grade. Fewer than five sales is fine: say so.
+- Mention in a finding where the prices came from ("Sold data by SoldComps.io", https://www.soldcomps.io/),
+  the date and how many sales were used. These are real sales, so they are confirmed.
+
+If neither tool is there, or a lookup fails, ask the user straight away, with links filled in so it
+takes them a minute:
 
 > To make the report I need a few numbers. Please open these and paste what you see:
 > 1. [eBay.de sold listings](https://www.ebay.de/sch/i.html?_nkw=CARD+GRADE&LH_Sold=1&LH_Complete=1): the last five sold prices of exactly this version, newest first, and how many sold in the last 30 days
@@ -62,7 +76,8 @@ minute:
 > 3. [Cardmarket](https://www.cardmarket.com/en/OnePiece/Products/Search?searchString=CODE): trend price and 30-day average (only for a raw card, and only if TCGGraph did not have it)
 
 Pasting the page text or a screenshot is fine. Read the numbers from it, and drop sales of other
-versions, languages or grades.
+versions, languages or grades. Do not open eBay itself: its sold listings need a sign-in and its rules
+do not allow AI tools.
 
 **Then research the rest yourself** with web search:
 
@@ -73,7 +88,7 @@ versions, languages or grades.
 | How popular the character is | Official popularity polls, demand for the character's other cards | `popular` |
 | Anything new that touches this card | Ban list, new printings of the same card, coming sets | findings |
 
-**When there are no confirmed sales.** If the user cannot get the sold prices, or wants a first look
+**When there are no confirmed sales.** If no lookup worked and the user cannot get the sold prices, or wants a first look
 anyway, you may use the best figure you found for exactly this version: a figure from the user's own
 notes, an index, or sold prices without dates. Then set `"unconfirmed": true`. A good verdict becomes
 "Check price", and the report says what the price must really be. Add an open finding that names where

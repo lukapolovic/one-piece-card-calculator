@@ -11,7 +11,7 @@ const { version } = require('./package.json');
 
 const SUPPORTED = ['2025-06-18', '2025-03-26', '2024-11-05'];
 const INSTRUCTIONS = `${api.ABOUT}
-Find prices first (recent sold listings on eBay.de, the Cardmarket trend price), then call a tool. Compare only the same artwork, foil, language and grade (the card code alone is not enough), and pass on every warning in the answer. Use check_cards_batch for several cards at once, and make_card_report when the user wants an analysis, conclusion or price outlook for a card. Each answer has a verdict, a one-line summary and the figures behind it.`;
+Find prices first, then call a tool: find_sold_prices gets recent eBay sold prices of graded cards (it uses the user's SoldComps credits, so look up each card once), and the Cardmarket trend price comes from the web. Compare only the same artwork, foil, language and grade (the card code alone is not enough), and pass on every warning in the answer. Use check_cards_batch for several cards at once, and make_card_report when the user wants an analysis, conclusion or price outlook for a card. Each answer has a verdict, a one-line summary and the figures behind it.`;
 
 const write = msg => process.stdout.write(JSON.stringify(msg) + '\n');
 const reply = (id, result) => write({ jsonrpc: '2.0', id, result });
@@ -38,14 +38,15 @@ function onMessage(msg) {
       return reply(id, { tools: api.mcpTools() });
     case 'tools/call': {
       if (!api.isTool(params.name)) return fail(id, -32602, `Unknown tool: ${params.name}`);
-      try {
-        const result = api.callTool(params.name, params.arguments || {});
-        return reply(id, { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }], structuredContent: result, isError: false });
-      } catch (e) {
-        if (e instanceof api.ApiError) return reply(id, { content: [{ type: 'text', text: e.message }], isError: true });
-        console.error(e);
-        return fail(id, -32603, 'Internal error');
-      }
+      // Some tools ask a website, so wait for the answer. Other messages are handled meanwhile.
+      return Promise.resolve()
+        .then(() => api.callTool(params.name, params.arguments || {}))
+        .then(result => reply(id, { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }], structuredContent: result, isError: false }))
+        .catch(e => {
+          if (e instanceof api.ApiError) return reply(id, { content: [{ type: 'text', text: e.message }], isError: true });
+          console.error(e);
+          fail(id, -32603, 'Internal error');
+        });
     }
     default:
       return fail(id, -32601, `Method not found: ${method}`);

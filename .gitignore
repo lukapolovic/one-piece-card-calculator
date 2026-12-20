@@ -1,9 +1,10 @@
 # Your own settings, changed from the app's Settings tab or the API
 settings.json
 
-# Reports saved by the AI tools, and the packed skill
+# Reports saved by the AI tools, the packed skill and saved SoldComps answers
 reports/
 dist/
+cache/
 
 # macOS and editors
 .DS_Store
@@ -13,3 +14,8 @@ dist/
 # Local tools
 node_modules/
 .claude/
+
+# Secret keys. Never commit these
+.env
+.env.*
+!.env.example

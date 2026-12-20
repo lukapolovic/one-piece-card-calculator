@@ -78,6 +78,13 @@ function hostAllowed(req) {
   return LOCAL_NAMES.includes(h);
 }
 
+// A lookup costs SoldComps credits, so only this app or a program on this computer may start one.
+// Browsers say where a request comes from in Sec-Fetch-Site; curl and AI tools send none.
+function ownPageOnly(req) {
+  const site = req.headers['sec-fetch-site'];
+  return !site || site === 'same-origin' || site === 'none';
+}
+
 // Other websites open in your browser must not be able to save reports or change settings.
 function originAllowed(req) {
   if (req.method === 'GET' || req.method === 'HEAD' || !req.headers.origin) return true;
@@ -124,6 +131,12 @@ async function handle(req, res) {
     return send(res, 200, api.report(body, body.save === true));
   }
   if (p === '/api/reports') return send(res, 200, { reports: api.listReports() });
+  if (p === '/api/sold/status') return send(res, 200, await api.soldStatus());
+  if (p === '/api/sold') {
+    if (!ownPageOnly(req)) return send(res, 403, { error: 'Lookups can only start from this app or a program on this computer' });
+    if (m !== 'GET' && m !== 'POST') return send(res, 405, { error: 'Use GET with ?code=OP06-119&version=sa or POST with JSON' });
+    return send(res, 200, await api.soldPrices(m === 'GET' ? queryInput(u) : await readBody(req)));
+  }
   if (p.startsWith('/reports/')) {
     const page = api.readReport(p.slice('/reports/'.length));
     return page ? send(res, 200, page, 'text/html; charset=utf-8') : send(res, 404, { error: 'No such report' });

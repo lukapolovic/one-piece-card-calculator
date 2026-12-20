@@ -9,8 +9,9 @@ It comes in three forms, all with the same formulas (`calc.js`) and settings:
 - **REST API**: JSON answers for scripts and AI tools, under `/api`.
 - **MCP server**: lets AI assistants such as Claude call the checks as tools.
 
-It does no price lookups. You (or an AI) supply the prices: recent **sold** prices from
-eBay.de and the Cardmarket trend price.
+The checks need recent **sold** prices from eBay.de and the Cardmarket trend price. With a free
+[SoldComps](https://www.soldcomps.io) key it looks up the eBay sold prices of graded cards itself; see
+[Sold prices from eBay](#sold-prices-from-ebay).
 
 ## Requirements
 
@@ -48,6 +49,30 @@ environment variable, e.g. `PORT=8788 npm run serve` on macOS or Linux.
 
 The server only answers on your own computer (127.0.0.1).
 
+## Sold prices from eBay
+
+eBay shows sold prices only after you sign in, and it does not allow automated reading.
+[SoldComps.io](https://www.soldcomps.io) collects them and has a free plan, so the calculator can fill them in.
+
+1. Make a free account on soldcomps.io and copy your API key.
+2. Open the file `.env` in the calculator folder (make it from `.env.example` if it is not there) and paste the
+   key after `SOLDCOMPS_API_KEY=`. On a Mac the file is hidden in Finder: press Cmd+Shift+. to show it, or run
+   `open -e .env` in the folder. Git ignores `.env`, so the key never goes to GitHub.
+3. Start the calculator. On **Buy a slab** and **Grade it?**, type the card code in Card (e.g. `OP06-118 Zoro`),
+   choose the version, and press **Fill in from eBay sold**.
+
+It fills in the last five sales in EUR and the sales in the last 30 days, and lists every listing it used or left
+out, with the reason. Cards are matched by the listing title, so look over the list. The AI tools get the same
+lookup as `find_sold_prices`.
+
+| Good to know | |
+|---|---|
+| Cost | SoldComps gives 2,000 free credits a month. A lookup costs 20 plus 1 per sale it returns, at most 120 |
+| Repeats | The same card again within 12 hours is answered from `cache/` and costs nothing |
+| Site | eBay.de in EUR, which also lists many sellers from abroad. Sales on other eBay sites can be missing |
+| Key | Only sent to SoldComps. `GET /api/sold/status` says whether it works and how many credits are left |
+| Phone copy | The copy on claude.ai cannot do lookups: type the prices there |
+
 ## Use it with an AI
 
 The setup script finds the paths on your computer itself. Run it from the folder:
@@ -75,15 +100,16 @@ MCP tools, because it carries its own copy of the formulas.
 | Claude app (web, desktop, phone) | `npm run build:skill`, then upload `dist/one-piece-card-report.skill` where you manage your skills |
 
 Then ask, for example: *"Should I hold an OP05-119 Luffy alternate art PSA 10 for 115 EUR?"* Claude looks up raw card
-prices, release dates, reprints and news itself. The sites with sold prices of graded cards block automated reading, so it
-asks you to paste those.
+prices, release dates, reprints and news itself. It gets the sold prices of graded cards with `find_sold_prices`, or with
+the SoldComps connector in the Claude app (5 free lookups a day), and otherwise asks you to paste them.
 Run the command again after changing the calculator, so the skill uses the same rules.
 
 ### Example question for the tools
 
 Ask, for example: *"Find the last five sold prices of OP05-119 Luffy PSA 10 on eBay.de and check whether 280 EUR is a good price to flip."*
 
-Tools: `check_raw_card`, `check_slab_flip`, `check_slab_hold`, `check_grading`, `check_cards_batch` (up to 200 cards at once), `make_card_report` and `get_settings`.
+Tools: `check_raw_card`, `check_slab_flip`, `check_slab_hold`, `check_grading`, `check_cards_batch` (up to 200 cards at once),
+`make_card_report`, `find_sold_prices` (eBay sold prices through SoldComps) and `get_settings`.
 
 ### Other AIs and scripts
 
@@ -99,6 +125,8 @@ OpenAPI format that many AI tools accept. The AI has to run on the same computer
 | GET or POST | `/api/hold` | Buy a slab to hold, and what could it return? |
 | GET or POST | `/api/grade` | Send a card to PSA? |
 | POST | `/api/batch` | Up to 200 checks in one call |
+| GET | `/api/sold` | eBay sold prices of one graded card: `?code=OP06-119&version=sa&grade=PSA 10`. Uses SoldComps credits |
+| GET | `/api/sold/status` | Whether a SoldComps key is set and how many credits are left. Free |
 | POST | `/api/report` | Full report on one card: `{"check": "hold", "card": {...}}`. Add `"save": true` to keep it as a page |
 | GET | `/api/reports` | The saved report pages |
 | GET, PATCH, PUT, DELETE | `/api/settings` | Read, change or reset the rules and fees |
@@ -231,6 +259,9 @@ curl -X PATCH http://127.0.0.1:8787/api/settings -H "Content-Type: application/j
 | `api.js` | Input checks and answers for the API and the AI tools |
 | `server.js` | Local web server and REST API |
 | `mcp.js` | MCP server for AI assistants |
+| `soldcomps.js` | Looks up eBay sold prices through SoldComps |
+| `.env.example` | Where the SoldComps key goes: copy it to `.env` |
+| `.env`, `cache/` | Your SoldComps key and its saved answers. Both stay on your computer: git ignores them |
 | `setup-mcp.js` | Connects the MCP server to Claude Code, Claude Desktop or another MCP app |
 | `skill/` | The Claude skill for card reports |
 | `setup-skill.js` | Packs the skill for the Claude app and installs it for Claude Code |
