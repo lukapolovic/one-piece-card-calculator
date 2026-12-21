@@ -547,13 +547,14 @@ function wordList(v) {
   return list.map(x => String(x).trim()).filter(Boolean).slice(0, 8);
 }
 
-// input: {code, name, version, grade, language, site, exclude, refresh}
+// input: {code, name, version, printing, grade, language, site, exclude, refresh}
 async function soldPrices(input) {
   if (input == null || typeof input !== 'object' || Array.isArray(input)) throw new ApiError('Input must be a JSON object');
   const want = {
     code: text(input, 'code'),
     name: text(input, 'name'),
     version: oneOf(input, 'version', VERSION_IDS, ''),
+    printing: text(input, 'printing'),
     grade: text(input, 'grade') || 'PSA 10',
     language: oneOf(input, 'language', ['en', 'ja'], 'en'),
     site: oneOf(input, 'site', ['de', 'us'], 'de'),
@@ -707,10 +708,11 @@ const SOLD_SCHEMA = {
     code: { type: 'string', description: 'Card code, e.g. "OP06-119".' },
     name: { type: 'string', description: 'Character, e.g. "Sanji". Optional, only echoed back.' },
     version: { type: 'string', enum: VERSION_IDS, description: `Version, so other artworks with the same code are left out: ${Calc.VERSIONS.map(v => `${v.id} = ${v.name}`).join(', ')}. Without it, artworks may be mixed.` },
+    printing: { type: 'string', description: 'The exact printing, as sellers write it in the title. Give it for every promo (version "promo"), because one code can have several: "1st Anniversary", "Gift Collection 2023", "Event Pack Vol. 2", "Championship 2023", "Winner". Only titles that say it are used, and other printings are left out with the reason. Keep it short: every word counts, apart from words like "set", "promo" or "card". For a card that came in a later set than its code says, give that set, e.g. "OP17" for the EB04-007 SP card; SP titles that name no set are then kept too. Without it, a promo lookup can mix printings, and the answer warns about it and lists the ones it saw. Asking again with another printing within 12 hours is free.' },
     grade: { type: 'string', description: 'Grade, e.g. "PSA 10" (default), "PSA 9", "BGS 9.5" or "CGC 10".' },
     language: { type: 'string', enum: ['en', 'ja'], description: 'Card language. Default en.' },
     site: { type: 'string', enum: ['de', 'us'], description: 'de = eBay.de in EUR (default; it also lists many sellers from abroad). us = eBay.com, converted at the ECB rate of the day.' },
-    exclude: { type: 'array', items: { type: 'string' }, maxItems: 8, description: 'Extra words to leave out, e.g. ["op11"] for a reprint with the same code. Optional.' },
+    exclude: { type: 'array', items: { type: 'string' }, maxItems: 8, description: 'Extra words to leave out of the search, e.g. ["op11"] for a reprint with the same code. Also brings up older sales when the answer says the list was cut off: leave out the common other printings, e.g. ["kuji"]. Optional.' },
     refresh: { type: 'boolean', description: 'Ask SoldComps again even if this card was looked up in the last 12 hours. Costs credits. Default false.' }
   },
   required: ['code']
@@ -798,7 +800,7 @@ function mcpTools() {
   });
   tools.push({
     name: 'find_sold_prices',
-    description: 'Look up recent eBay SOLD prices of one graded One Piece card through SoldComps.io: the last five sales in EUR (newest first), how many sold in the last 30 days, and every listing used or left out with the reason. Pass the answer\'s "sales" and "sales30" to check_slab_flip, check_slab_hold or make_card_report, or its "average" as psa10 to check_grading. Uses SoldComps credits (2,000 free a month, about 50 a lookup, at most 120); the same card again within 12 hours is free. Needs the user\'s SoldComps key in the calculator\'s .env file.',
+    description: 'Look up recent eBay SOLD prices of one graded One Piece card through SoldComps.io: the last five sales in EUR (newest first), how many sold in the last 30 days, and every listing used or left out with the reason. For a promo, also name the "printing", e.g. "1st Anniversary". Pass the answer\'s "sales" and "sales30" to check_slab_flip, check_slab_hold or make_card_report, or its "average" as psa10 to check_grading. If "sales30IsMinimum" is true, SoldComps cut the list off and more may have sold: say so. Uses SoldComps credits (2,000 free a month, about 50 a lookup, at most 120); the same card again within 12 hours is free. Needs the user\'s SoldComps key in the calculator\'s .env file.',
     inputSchema: SOLD_SCHEMA
   });
   tools.push(...SET_TOOLS);
@@ -834,7 +836,7 @@ function index() {
       { method: 'POST', path: '/api/batch', does: 'Check up to 200 cards at once: {"items": [{"type": "raw", "trend": 30, "ask": 22.5}, ...]}' },
       { method: 'POST', path: '/api/report', does: 'Full report on one card: {"check": "hold", "card": {...}}. Add "save": true to keep it as an HTML file.' },
       { method: 'GET', path: '/api/reports', does: 'The saved HTML reports.' },
-      { method: 'GET', path: '/api/sold', does: 'Recent eBay sold prices of one graded card, through SoldComps: ?code=OP06-119&version=sa&grade=PSA 10. Uses credits.' },
+      { method: 'GET', path: '/api/sold', does: 'Recent eBay sold prices of one graded card, through SoldComps: ?code=OP06-119&version=sa&grade=PSA 10. For a promo, add the printing: ?code=OP01-013&version=promo&printing=1st Anniversary. Uses credits.' },
       { method: 'GET', path: '/api/sold/status', does: 'Whether a SoldComps key is set and how many credits are left. Free.' },
       { method: 'POST', path: '/api/sets/{set}/filter', does: 'Set scan step 1: keep the versions worth looking at. {"minRaw": 15}' },
       { method: 'POST', path: '/api/sets/{set}/research', does: 'Set scan step 2: release date, reprints, popular characters, findings.' },

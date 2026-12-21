@@ -16,7 +16,7 @@ replace the verdict with your own.
 You need the exact card:
 
 - code and character
-- the version: normal, alternate art, SP, manga, Treasure Rare, promo and so on. This matters most,
+- the version: normal, alternate art, SP, manga, Treasure Rare, promo (and which one) and so on. This matters most,
   because one code can cover a version that sells for 100 EUR and one that sells for 9,000 EUR
 - language
 - raw, or graded by whom and with what grade
@@ -61,9 +61,18 @@ gives:
   `average`, and lists every listing it used or left out with the reason. Pass `sales` and `sales30`
   straight on, or `average` as `psa10` for a grading check. Each lookup uses about 50 (at most 120) of the user's
   2,000 monthly SoldComps credits, so look up each card once: the same card again within 12 hours is free.
+- For a promo, use `version` `promo` and always name the `printing` as sellers write it, e.g. `1st Anniversary`,
+  `Gift Collection 2023`, `Event Pack Vol. 2` or `Winner`. One code can have several promo printings at very
+  different prices. Without it the answer warns and lists the printings it saw: pick the right one, or ask the
+  user, and look up again (free within 12 hours). Never use mixed sales in a report. For an SP card that came in
+  a later set than its code says, give that set, e.g. `printing` `OP17` for EB04-007.
 - Otherwise, if the SoldComps connector's `get_sold_comps` tool is available, call it with an eBay
   search such as `OP06-118 "psa 10" -japanese -manga` and `site: "de"`. It is free for 5 lookups a day.
   Keep only listings whose title fits exactly this version, language and grade, newest first.
+- If `sales30IsMinimum` is true, SoldComps cut the list off and it does not reach back 30 days. Then `sales30` is only
+  a minimum: say so in a finding, and if it is too low for the check, leave it out, so the report lists it as open
+  instead of calling the card hard to sell. `exclude` with the common other printings (e.g. `["kuji"]`) brings up
+  older sales, but it is a new search that costs credits.
 - Read the list before you use it. The card is matched by the listing title, so drop a sale that names
   another artwork, set, language or grade. Fewer than five sales is fine: say so.
 - Mention in a finding where the prices came from ("Sold data by SoldComps.io", https://www.soldcomps.io/),

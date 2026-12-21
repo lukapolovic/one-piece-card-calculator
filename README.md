@@ -66,11 +66,24 @@ It fills in the last five sales in EUR and the sales in the last 30 days, and li
 out, with the reason. Cards are matched by the listing title, so look over the list. The AI tools get the same
 lookup as `find_sold_prices`.
 
+**Promos.** One code can have several promo printings at very different prices: OP01-013 is a 1st Anniversary card, a
+Gift Collection card and a 25th Anniversary card. The AI tools and the REST API take a `printing` for that:
+
+| `version` | `printing` | Used |
+|---|---|---|
+| `promo` | `1st Anniversary`, `Gift Collection 2023`, `Event Pack Vol. 2`, `Championship 2023`, `Winner` | Only titles that say it. "1st Anniv." and "CS 2023" count too |
+| `promo` | left out | Every promo of the code, with a warning that lists the printings it saw |
+| `sp` | a later set, e.g. `OP17` for EB04-007 | SP cards from that set, and SP titles that name no set |
+
+Keep it short, because a title must have every word of it, apart from words like "set", "promo" and "card". Asking again
+with another printing within 12 hours is free. The app has no field for it yet, so there a promo lookup can be mixed.
+
 | Good to know | |
 |---|---|
 | Cost | SoldComps gives 2,000 free credits a month. A lookup costs 20 plus 1 per sale it returns, at most 120 |
 | Repeats | The same card again within 12 hours is answered from `cache/` and costs nothing |
 | Site | eBay.de in EUR, which also lists many sellers from abroad. Sales on other eBay sites can be missing |
+| Cut-off | SoldComps can stop at 20 to 25 sales on eBay.com, which is only a few days for a busy code. The answer then warns, gives the oldest sale it got (`oldestSale`) and marks the 30-day count as a minimum (`sales30IsMinimum`). Leaving out common printings with `exclude` brings up older sales, for a new lookup's credits |
 | Key | Only sent to SoldComps. `GET /api/sold/status` says whether it works and how many credits are left |
 | Phone copy | The copy on claude.ai cannot do lookups: type the prices there |
 
@@ -160,7 +173,7 @@ OpenAPI format that many AI tools accept. The AI has to run on the same computer
 | GET or POST | `/api/hold` | Buy a slab to hold, and what could it return? |
 | GET or POST | `/api/grade` | Send a card to PSA? |
 | POST | `/api/batch` | Up to 200 checks in one call |
-| GET | `/api/sold` | eBay sold prices of one graded card: `?code=OP06-119&version=sa&grade=PSA 10`. Uses SoldComps credits |
+| GET | `/api/sold` | eBay sold prices of one graded card: `?code=OP06-119&version=sa&grade=PSA 10`, for a promo with `&printing=1st Anniversary`. Uses SoldComps credits |
 | GET | `/api/sold/status` | Whether a SoldComps key is set and how many credits are left. Free |
 | POST | `/api/report` | Full report on one card: `{"check": "hold", "card": {...}}`. Add `"save": true` to keep it as a page |
 | GET | `/api/reports` | The saved report pages |

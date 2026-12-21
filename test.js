@@ -487,6 +487,146 @@ function rawGet(port, p, host) {
         assert.deepEqual(us.sales, [180]);
         assert.equal(us.dollarRate.eurPerUsd, 0.9);
       });
+      // Promos: mostly real titles from eBay.com, December 2026, with simple prices.
+      const sell = items => { answer = () => ({ status: 200, body: { count: items.length, returned: items.length, items } }); };
+      const promo = extra => Sold.lookup(Object.assign({ version: 'promo', grade: 'PSA 10', today: new Date(2026, 11, 21) }, extra));
+      const reasonOf = (res, words) => (res.skipped.find(x => x.title.includes(words)) || {}).reason;
+      const SANJI = [
+        item('Bandai One Piece Sanji OP01-013 English 1st Anniversary Foil PSA 10', 300, '2026-12-19'),
+        item('Bandai One Piece Card Game Sanji OP01-013 2024 English Ist Anniv Foil PSA 10', 250, '2026-12-18'),
+        item('SANJI PSA 10 2024 ONE PIECE 1ST PROSPECT ANNIVERSARY #OP01-013 PROMO 9894', 275, '2026-12-17'),
+        item('One Piece 2022 Sanji OP01-013 Alternate Art Romance Dawn GEM MINT PSA 10', 292, '2026-12-16'),
+        item('PSA 10 - Sanji OP01-013 - One Piece Premium Card Collection 25th Anniversary', 208, '2026-12-15'),
+        item('SANJI ONE PIECE PREMIUM CARD COLLECTION 25TH EDITION OP01-013 EN 2023 PSA 10', 60, '2026-12-14'),
+        item('2023 One Piece Gift Collection Sanji Promo #OP01-013 PSA 10 GEM MINT', 93, '2026-12-13'),
+        item('2024 One Piece OP08 CS Sanji Treasure Rare #OP01-013 PSA 10', 710, '2026-12-12'),
+        item('Sanji OP01-013 1st Anniversary One Piece Chinese PSA 10 Gem Mint', 551, '2026-12-11'),
+        item('Sanji OP01-013 1st Anniversary Event Winner PSA 10', 900, '2026-12-10'),
+        item('Sanji OP01-013 PRB01 The Best PSA 10', 20, '2026-12-09')
+      ];
+      await test('a promo lookup keeps only the printing that was named', async () => {
+        sell(SANJI);
+        const a = await promo({ code: 'OP01-013', printing: '1st Anniversary' });
+        assert.deepEqual(a.sales, [300, 250, 275]);
+        assert.equal(a.printing, '1st Anniversary');
+        assert.equal(reasonOf(a, 'Romance Dawn'), 'does not say 1st Anniversary');
+        assert.equal(reasonOf(a, '- Sanji OP01-013 -'), 'another printing (25th Anniversary)');
+        assert.equal(reasonOf(a, '25TH EDITION'), 'another printing (25th Anniversary)');
+        assert.equal(reasonOf(a, 'Gift'), 'does not say 1st Anniversary (says Gift Collection)');
+        assert.equal(reasonOf(a, 'Treasure Rare'), 'Chinese card');
+        assert.equal(reasonOf(a, 'Winner'), 'another printing (Winner)');
+        assert.equal(reasonOf(a, 'PRB01'), 'another printing (Premium Booster)');
+        assert.ok(!has(a, /may be mixed|different printings/));
+        const before = calls.length;
+        assert.deepEqual((await promo({ code: 'OP01-013', printing: '25th Anniversary' })).sales, [208, 60]);
+        assert.deepEqual((await promo({ code: 'OP01-013', printing: 'Gift Collection 2023' })).sales, [93]);
+        assert.equal(calls.length, before); // another printing of the same card is free
+        sell([
+          item('PSA 10 Monkey D. Luffy 2nd Anniversary Set One Piece Card [ST13-015]', 243, '2026-12-19'),
+          item('Monkey.D.Luffy — Black & White Alternate Art — ST13-015 — PSA 10', 110, '2026-12-18'),
+          item('MONKEY D. LUFFY ONE PIECE ST13-015 2024 2ND ANNIVERSARY SET JAP GEM MT PSA 10', 260, '2026-12-17')
+        ]);
+        assert.deepEqual((await promo({ code: 'ST13-015', printing: '2nd Anniversary Set' })).sales, [243]);
+      });
+      await test('a promo lookup without a printing keeps the promos and warns that they may be mixed', async () => {
+        const a = await promo({ code: 'OP01-013' });
+        assert.deepEqual(a.used.map(x => x.priceEur), [300, 250, 275, 208, 60, 93, 900]);
+        assert.equal(a.version, 'promo');
+        assert.equal(reasonOf(a, 'Romance Dawn'), 'does not name a promo');
+        assert.equal(reasonOf(a, 'PRB01'), 'another printing (Premium Booster)');
+        assert.ok(has(a, /No printing given.*mixed.*1st Anniversary \(3\).*25th Anniversary Premium Card Collection \(2\).*Gift Collection \(1\)/));
+        for (const printing of ['promo', 'Promo Card', '#']) await assert.rejects(promo({ code: 'OP01-013', printing }), /must say what sets it apart/);
+      });
+      await test('CS next to a year is Championship, any other CS is Chinese', async () => {
+        sell([
+          item('One Piece - Monkey D. Luffy P-033 - CS 2023 Event Pack - Championship PSA 10 ENG', 3093, '2026-12-19'),
+          item('Bandai One Piece Card Game 2023 CS Event Pack Monkey D. Luffy P-033 PSA 10', 2750, '2026-12-18'),
+          item('One Piece Luffy CS 23-24 Event Pack P-033 PSA 10', 2800, '2026-12-17'),
+          item('Bandai 2023 One Piece Event Pack Vol.2 Monkey D. Luffy P-033 Holo PSA 10 EN', 450, '2026-12-16'),
+          item('2023 One Piece Event Volume 2 Monkey D Luffy #P-033 PSA 10 GEM MINT', 152, '2026-12-15'),
+          item('One Piece Card Monkey D.Luffy P-033 Promo Weekly Shonen Jump - PSA 10 GEM MT', 240, '2026-12-14'),
+          item('2024 One Piece CS Monkey D. Luffy Event Pack Vol.2 P-033 PSA 10', 90, '2026-12-13'),
+          item('2017 Dragon Ball S Promos Judge Pack #P-033 Super Saiyan 3 Son Goku PSA 10', 224, '2026-12-12')
+        ]);
+        assert.deepEqual((await promo({ code: 'P-033', printing: 'Championship 2023' })).sales, [3093, 2750, 2800]);
+        assert.deepEqual((await promo({ code: 'P-033', printing: 'CS 2023' })).sales, [3093, 2750, 2800]);
+        const vol2 = await promo({ code: 'P-033', printing: 'Event Pack Vol. 2' });
+        assert.deepEqual(vol2.sales, [450, 152]);
+        assert.equal(reasonOf(vol2, 'CS 2023'), 'another printing (Championship)');
+        assert.equal(reasonOf(vol2, 'CS Monkey'), 'Chinese card');
+        const all = await promo({ code: 'P-033' });
+        assert.equal(all.salesFound, 6);
+        assert.equal(reasonOf(all, 'Dragon Ball'), 'does not say One Piece');
+      });
+      await test('a dear promo is not an outlier among its own printing', async () => {
+        const flags = ['outlier'];
+        sell([
+          item('2026 One Piece EN Monkey.D.Luffy 4th Anniversary Event Winner #P-110 PSA 10', 256, '2026-12-19', { flags }),
+          item('MONKEY D. LUFFY 2026 ONE PIECE RELEASE EVENT WINNER P-110 PROMO PSA 10', 250, '2026-12-18', { flags }),
+          item("MONKEY D. LUFFY 2025 ONE PIECE DAY '25 P-110 PROMO PSA 10", 66, '2026-12-17'),
+          item("MONKEY D. LUFFY 2025 ONE PIECE DAY '25 PROMO P-110 PSA 10", 64, '2026-12-16'),
+          item('2025 One Piece Monkey D. Luffy #P-110 One Piece Day Promo PSA 10', 68, '2026-12-15'),
+          item('Monkey D Luffy P-110 One Piece Day Promo PSA 10 RARE', 400, '2026-12-14', { flags })
+        ]);
+        assert.deepEqual((await promo({ code: 'P-110', printing: 'Winner' })).sales, [256, 250]);
+        const day = await promo({ code: 'P-110', printing: 'One Piece Day' });
+        assert.deepEqual(day.sales, [66, 64, 68]);
+        assert.equal(reasonOf(day, 'RARE'), 'price far from the rest');
+        const all = await promo({ code: 'P-110' });
+        assert.deepEqual(all.sales, [66, 64, 68]);
+        assert.ok(has(all, /One Piece Day \(4\), 4th Anniversary Winner \(1\), Winner \(1\)/));
+      });
+      await test('SP cards are found under every spelling, and French cards are left out', async () => {
+        sell([
+          item('2026 One Piece Roronoa Zoro Special Color of Supreme King Haki #EB04-007 PSA 10', 818, '2026-12-19'),
+          item('2026 One Piece Roronoa Zoro Alt Art Color of Supreme King Haki #EB04-007 PSA 10', 820, '2026-12-18'),
+          item('RORONOA ZORO ONE PIECE EB04-007 2026 ENGLISH SR HAKI SPCIAL ALTERNATE ART PSA 10', 592, '2026-12-17'),
+          item('2026 One Piece OP17 Roronoa Zoro Haki Special Alt Art EB04-007 PSA 10 GEM MINT', 649, '2026-12-16'),
+          item('CARTE ONE PIECE - RORONOA ZORO HAKI EB04-007 - OP17 - SP FR - PSA 10', 480, '2026-12-15'),
+          item("One Piece Roronoa Zoro EB04-007 SR Alt Art Adventure on Kami's Island PSA 10 GEM", 84, '2026-12-14')
+        ]);
+        const zoro = extra => promo(Object.assign({ code: 'EB04-007', version: 'sp' }, extra));
+        const plain = await zoro();
+        assert.deepEqual(plain.sales, [818, 820, 592]);
+        assert.equal(reasonOf(plain, 'CARTE'), 'French card');
+        assert.equal(reasonOf(plain, 'OP17 Roronoa'), 'another set (OP17)');
+        const op17 = await zoro({ printing: 'OP17' });
+        assert.deepEqual(op17.sales, [818, 820, 592, 649]);
+        assert.equal(reasonOf(op17, 'CARTE'), 'French card');
+        assert.ok(has(op17, /3 of the sales used do not say OP17/));
+        assert.deepEqual((await zoro({ version: 'sa' })).sales, [84]); // the alternate art of the same code is another card
+      });
+      await test('a list that SoldComps cut off without saying so gets a warning', async () => {
+        const list = (n, day) => Array.from({ length: n }, (x, k) => item(`One Piece Luffy OP13-001 ${k < 2 ? '3rd Anniversary Set' : 'Ichiban Kuji Promo'} PSA 10 no. ${k}`, 100, day(k)));
+        const luffy = () => promo({ code: 'OP13-001', printing: '3rd Anniversary', refresh: true });
+        sell(list(25, k => `2026-12-${21 - (k % 6)}`)); // 25 sales, all from the last five days
+        const short = await luffy();
+        assert.deepEqual([short.sales30, short.sales30IsMinimum, short.listCut, short.oldestSale], [2, true, true, '2026-12-16']);
+        assert.ok(has(short, /sent 25 sales.*oldest from 2026-12-16.*cut off.*30-day count can be higher than 2/));
+        assert.ok(has(short, /Only 2 sales of exactly this card since 2026-12-16/));
+        assert.ok(!has(short, /in 90 days/));
+        sell(list(22, k => (k < 20 ? '2026-12-10' : '2026-11-01'))); // cut, but the last 30 days are all there
+        const month = await luffy();
+        assert.deepEqual([month.sales30IsMinimum, month.listCut], [false, true]);
+        assert.ok(has(month, /cut off/) && !has(month, /30-day count can be higher/));
+        for (const whole of [list(21, k => (k < 20 ? '2026-12-10' : '2026-09-25')), list(19, () => '2026-12-20')]) {
+          sell(whole); // reaches back far enough, or is too short to be a cut list
+          const r90 = await luffy();
+          assert.deepEqual([r90.sales30IsMinimum, r90.listCut], [false, false]);
+          assert.ok(!has(r90, /cut off/) && has(r90, /Only 2 sales of exactly this card in 90 days/));
+        }
+        answer = () => ({ status: 200, body: { count: 140, returned: 3, items: list(3, () => '2026-12-20') } });
+        assert.ok(has(await luffy(), /found 140 sales but sent the newest 3.*30-day count can be higher than 2/));
+      });
+      await test('the AI tool and the API take the printing', async () => {
+        const tool = api.mcpTools().find(t => t.name === 'find_sold_prices');
+        assert.equal(tool.inputSchema.properties.printing.type, 'string');
+        assert.ok(api.openapi('http://x').paths['/api/sold'].get.parameters.some(p => p.name === 'printing'));
+        const before = calls.length;
+        assert.deepEqual((await api.callTool('find_sold_prices', { code: 'OP01-013', version: 'promo', printing: '1st Anniversary' })).sales, [300, 250, 275]);
+        await assert.rejects(api.callTool('find_sold_prices', { code: 'OP01-013', version: 'promo', printing: 'promo' }), e => e.status === 400);
+        assert.equal(calls.length, before);
+      });
       await test('a refused key gives a plain message without the key', async () => {
         answer = () => ({ status: 401, body: { error: { code: 'unauthorized' } } });
         const e = await Sold.lookup(Object.assign({}, want, { refresh: true })).catch(x => x);
@@ -510,6 +650,8 @@ function rawGet(port, p, host) {
           const cross = await fetch(`${base}/api/sold?code=OP06-118`, { headers: { 'Sec-Fetch-Site': 'cross-site' } });
           assert.equal(cross.status, 403);
           assert.equal(calls.length, before);
+          const promoCard = await (await fetch(`${base}/api/sold?code=OP01-013&version=promo&printing=1st%20Anniversary`)).json();
+          assert.deepEqual(promoCard.sales, [300, 250, 275]);
           const bad = await fetch(`${base}/api/sold?code=Zoro`);
           assert.equal(bad.status, 400);
           assert.equal((await (await fetch(`${base}/api/sold/status`)).json()).keySet, true);
