@@ -5,6 +5,8 @@ settings.json
 reports/
 dist/
 cache/
+# Set scans: prices, verdicts, report pages and PDFs
+scans/
 
 # macOS and editors
 .DS_Store

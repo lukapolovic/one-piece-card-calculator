@@ -1,6 +1,6 @@
 {
   "name": "one-piece-card-calculator",
-  "version": "1.5.0",
+  "version": "1.6.0",
   "private": true,
   "description": "Is a One Piece card worth buying, grading or holding? Web app, JSON API and MCP tools, using the rules of a personal trading plan.",
   "main": "api.js",
@@ -17,7 +17,7 @@
     "setup:claude-desktop": "node setup-mcp.js --claude-desktop",
     "setup:skill": "node setup-skill.js --claude-code",
     "build:skill": "node setup-skill.js",
-    "test": "node test.js"
+    "test": "node test.js && node test-scan.js"
   },
   "engines": {
     "node": ">=18"

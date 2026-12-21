@@ -5,6 +5,8 @@ description: Researches one One Piece TCG card and writes a report with a clear 
 
 # One Piece card report
 
+For a whole set, start with the skill `one-piece-workflow` instead. See also "Part of a set scan" at the end.
+
 You do the research. The calculator does the maths and gives the verdict, so the same card always gets
 the same answer. Keep those two jobs apart: never adjust a price to get a nicer verdict, and never
 replace the verdict with your own.
@@ -57,7 +59,7 @@ gives:
   `version` (the same ids as `rarity`, e.g. `sa` for alternate art), `grade` and `language`. It returns
   the last five sold prices in EUR (`sales`), the sales in the last 30 days (`sales30`) and their
   `average`, and lists every listing it used or left out with the reason. Pass `sales` and `sales30`
-  straight on, or `average` as `psa10` for a grading check. Each lookup uses about 120 of the user's
+  straight on, or `average` as `psa10` for a grading check. Each lookup uses about 50 (at most 120) of the user's
   2,000 monthly SoldComps credits, so look up each card once: the same card again within 12 hours is free.
 - Otherwise, if the SoldComps connector's `get_sold_comps` tool is available, call it with an eBay
   search such as `OP06-118 "psa 10" -japanese -manga` and `site: "de"`. It is free for 5 lookups a day.
@@ -166,3 +168,18 @@ The chart has four lines: optimistic (last year's +106% happens once, then flat)
 3 years), flat, and negative (−25% a year). They are what-ifs. Do not call them forecasts or say how
 likely they are, because there is no data for that. The report is evidence about whether the card fits
 the user's plan, not proof that it will gain value, and not licensed financial advice.
+
+## Part of a set scan
+
+In a set scan nobody asks a price for the card, so the steps above do not apply one by one:
+
+- `analyze_set` gets the prices and judges every strategy. It answers with the highest price worth paying
+  ("up to") instead of a verdict on an asking price.
+- `make_set_summary` writes the full report for each card in Worth buying and Needs exploration, so do not
+  make those by hand.
+- Research is shared: release date, reprints and popularity are saved once per set with `save_set_research`.
+  To add what you found on one card, put it under `cards` with the card's id:
+  `{"OP06-118_p1": {"comment": "...", "findings": [...]}}`. It then appears in that card's report.
+
+When the user later gives a real asking price for one of these cards, make a normal report as described
+above. The prices saved in `scans/<set>/cards/<id>.json` can be used if they are from the last few days.

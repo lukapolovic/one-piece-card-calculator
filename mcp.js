@@ -11,7 +11,7 @@ const { version } = require('./package.json');
 
 const SUPPORTED = ['2025-06-18', '2025-03-26', '2024-11-05'];
 const INSTRUCTIONS = `${api.ABOUT}
-Find prices first, then call a tool: find_sold_prices gets recent eBay sold prices of graded cards (it uses the user's SoldComps credits, so look up each card once), and the Cardmarket trend price comes from the web. Compare only the same artwork, foil, language and grade (the card code alone is not enough), and pass on every warning in the answer. Use check_cards_batch for several cards at once, and make_card_report when the user wants an analysis, conclusion or price outlook for a card. Each answer has a verdict, a one-line summary and the figures behind it.`;
+Find prices first, then call a tool: find_sold_prices gets recent eBay sold prices of graded cards (it uses the user's SoldComps credits, so look up each card once), and the Cardmarket trend price comes from the web. Compare only the same artwork, foil, language and grade (the card code alone is not enough), and pass on every warning in the answer. Use check_cards_batch for several cards at once, and make_card_report when the user wants an analysis, conclusion or price outlook for a card. To go through a whole set (e.g. "scan OP-06"), use filter_set, then save_set_research, then analyze_set (free prices first; lookups "needed" only after the user agrees to the credit cost that set_scan_status gives), then make_set_summary for the PDF. Each answer has a verdict, a one-line summary and the figures behind it.`;
 
 const write = msg => process.stdout.write(JSON.stringify(msg) + '\n');
 const reply = (id, result) => write({ jsonrpc: '2.0', id, result });

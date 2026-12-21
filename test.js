@@ -16,6 +16,7 @@ process.env.CARD_CALC_REPORTS = path.join(tmp, 'reports');
 // A made-up key in a file of its own: the tests never read your .env or ask SoldComps.
 process.env.CARD_CALC_ENV = path.join(tmp, 'test.env');
 process.env.CARD_CALC_CACHE = path.join(tmp, 'cache');
+process.env.CARD_CALC_SCANS = path.join(tmp, 'scans');
 delete process.env.SOLDCOMPS_API_KEY;
 const api = require('./api.js');
 const { createServer } = require('./server.js');
@@ -327,7 +328,7 @@ function rawGet(port, p, host) {
     });
     await test('OpenAPI spec lists every endpoint', async () => {
       const { body } = await json('/openapi.json');
-      for (const p of ['/api/raw', '/api/slab', '/api/hold', '/api/grade', '/api/batch', '/api/settings']) assert.ok(body.paths[p], p);
+      for (const p of ['/api/raw', '/api/slab', '/api/hold', '/api/grade', '/api/batch', '/api/settings', '/api/sets/{set}/filter', '/api/sets/{set}/status']) assert.ok(body.paths[p], p);
     });
     await test('POST /api/report saves a page that can be opened', async () => {
       const { body } = await json('/api/report', { method: 'POST', body: { check: 'raw', card: { name: 'Test card', trend: 30, ask: 20 }, save: true } });
@@ -358,7 +359,7 @@ function rawGet(port, p, host) {
       assert.equal(init.result.protocolVersion, '2025-06-18');
       mcp.notify('notifications/initialized');
       const names = (await mcp.call('tools/list', {})).result.tools.map(t => t.name);
-      assert.deepEqual(names, ['check_raw_card', 'check_slab_flip', 'check_slab_hold', 'check_grading', 'check_cards_batch', 'make_card_report', 'find_sold_prices', 'get_settings']);
+      assert.deepEqual(names, ['check_raw_card', 'check_slab_flip', 'check_slab_hold', 'check_grading', 'check_cards_batch', 'make_card_report', 'find_sold_prices', 'filter_set', 'save_set_research', 'analyze_set', 'set_scan_status', 'make_set_summary', 'get_settings']);
     });
     await test('call check_raw_card', async () => {
       const r = (await mcp.call('tools/call', { name: 'check_raw_card', arguments: { trend: 30, ask: 22.5 } })).result;

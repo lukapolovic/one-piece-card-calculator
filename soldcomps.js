@@ -9,17 +9,16 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const web = require('./web.js');
 
 const ENV_FILE = process.env.CARD_CALC_ENV || path.join(__dirname, '.env');
 const CACHE_DIR = process.env.CARD_CALC_CACHE || path.join(__dirname, 'cache');
 const BASE = 'https://www.soldcomps.io/v1';
-const RATE_URL = 'https://api.frankfurter.dev/v1/latest?base=USD&symbols=EUR';
 const LIMIT = 100;            // sales read per search: 120 credits at most
 const CACHE_HOURS = 12;
 const SITES = { de: 'EBAY_DE', us: 'EBAY_US' };
 
-let fetcher = (...a) => globalThis.fetch(...a);
-const setFetch = f => { fetcher = f; }; // for tests
+const setFetch = web.setFetch; // for tests: replaces the fetch of every lookup
 
 class SoldError extends Error {
   constructor(message, status = 502) {
@@ -52,7 +51,7 @@ const NO_KEY = 'No SoldComps key yet. Put it in the .env file in the calculator 
 async function call(url, headers) {
   let res;
   try {
-    res = await fetcher(url, { headers: Object.assign({ Accept: 'application/json', 'User-Agent': 'one-piece-card-calculator' }, headers), signal: AbortSignal.timeout(30000) });
+    res = await web.fetch(url, { headers: Object.assign({ Accept: 'application/json' }, headers) });
   } catch (e) {
     throw new SoldError('Could not reach SoldComps. Check the internet connection and try again.');
   }
@@ -161,11 +160,13 @@ function why(item, want) {
     if (re.test(t)) return `${LANG_NAMES[l]} card`;
   }
   if (want.language !== 'en' && !LANGS[want.language].test(t)) return `does not say ${LANG_NAMES[want.language]}`;
-  if (OTHER_PRINT.test(t)) return `another printing (${OTHER_PRINT.exec(t)[0].trim()})`;
-  const own = want.set;
+  const other = OTHER_PRINT.exec(t);
+  if (other && !(want.printName && want.printName.toLowerCase().replace(/[^a-z0-9]+/g, ' ').includes(other[0].toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()))) {
+    return `another printing (${other[0].trim()})`;
+  }
   for (const m of t.matchAll(SET_CODE)) {
     const set = (m[1] + m[2]).toUpperCase();
-    if (own && set !== own) return `another set (${set})`;
+    if (want.sets.length && !want.sets.includes(set)) return `another set (${set})`;
   }
   const rule = VERSION_RULES[want.version];
   if (rule && !rule[0](t)) return rule[1];
@@ -193,10 +194,11 @@ function toCache(params, data) {
 }
 
 async function usdToEur() {
-  const { res, body } = await call(RATE_URL, {});
-  const rate = body && body.rates && body.rates.EUR;
-  if (!res.ok || !(rate > 0)) throw new SoldError('Could not get today\'s dollar rate from the European Central Bank. Try again, or use site "de".');
-  return { rate, date: body.date };
+  try {
+    return await web.usdToEur();
+  } catch (e) {
+    throw new SoldError('Could not get today\'s dollar rate from the European Central Bank. Try again, or use site "de".');
+  }
 }
 
 const ymd = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -219,7 +221,7 @@ async function lookup(want) {
   if (language === 'en') minus.push('japanese', 'jp');
   if (['sa', 'sec', 'sr', 'sp'].includes(want.version)) minus.push('manga');
   const q = [code, `"${g.grader.toLowerCase()} ${g.grade}"`, ...[...new Set([...minus, ...exclude])].map(w => '-' + w)].join(' ');
-  const params = { q, site: SITES[site], days: 90, limit: LIMIT };
+  const params = { q, site: SITES[site], days: 90, limit: want.limit || LIMIT };
 
   let data = want.refresh ? null : fromCache(params);
   const cached = !!data;
@@ -246,7 +248,10 @@ async function lookup(want) {
   }
   const eur = x => (x.currency === 'USD' ? r2(x.price * fx.rate) : r2(Number(x.price)));
 
-  const rule = { grade: g, gradeOk: gradeRule(g), language, version: want.version || '', set: cm[1] === 'P' ? '' : (cm[1] + cm[2]).toUpperCase() };
+  // printSet/printName: the set a reprint came in, e.g. an OP05 SP card printed in OP06 "Wings of the Captain".
+  const printSet = String(want.printSet || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const sets = cm[1] === 'P' ? [] : [(cm[1] + cm[2]).toUpperCase(), printSet].filter(Boolean);
+  const rule = { grade: g, gradeOk: gradeRule(g), language, version: want.version || '', sets, printName: String(want.printName || '') };
   const used = [], skipped = [];
   for (const x of data.items.slice().sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0))) {
     const reason = why(x, rule);

@@ -132,6 +132,17 @@ async function handle(req, res) {
   }
   if (p === '/api/reports') return send(res, 200, { reports: api.listReports() });
   if (p === '/api/sold/status') return send(res, 200, await api.soldStatus());
+  const setRoute = /^\/api\/sets\/([A-Za-z0-9-]{2,8})\/(filter|research|analyze|status|summary)$/.exec(p);
+  if (setRoute) {
+    const [, set, step] = setRoute;
+    if (step === 'status') return send(res, 200, await api.setScan('set_scan_status', { set }));
+    if (m !== 'POST') return send(res, 405, { error: `Use POST for /api/sets/${set}/${step}` });
+    // Analysing can spend SoldComps credits and the others write files: only this app or a program on this computer.
+    if (!ownPageOnly(req)) return send(res, 403, { error: 'Set scans can only start from this app or a program on this computer' });
+    const body = Object.assign({}, await readBody(req), { set });
+    const tool = { filter: 'filter_set', research: 'save_set_research', analyze: 'analyze_set', summary: 'make_set_summary' }[step];
+    return send(res, 200, await api.setScan(tool, body));
+  }
   if (p === '/api/sold') {
     if (!ownPageOnly(req)) return send(res, 403, { error: 'Lookups can only start from this app or a program on this computer' });
     if (m !== 'GET' && m !== 'POST') return send(res, 405, { error: 'Use GET with ?code=OP06-119&version=sa or POST with JSON' });

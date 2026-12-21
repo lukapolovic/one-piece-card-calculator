@@ -11,7 +11,8 @@ It comes in three forms, all with the same formulas (`calc.js`) and settings:
 
 The checks need recent **sold** prices from eBay.de and the Cardmarket trend price. With a free
 [SoldComps](https://www.soldcomps.io) key it looks up the eBay sold prices of graded cards itself; see
-[Sold prices from eBay](#sold-prices-from-ebay).
+[Sold prices from eBay](#sold-prices-from-ebay). Claude can also go through a whole set and sum it up in a PDF; see
+[Scan a whole set](#scan-a-whole-set).
 
 ## Requirements
 
@@ -73,6 +74,31 @@ lookup as `find_sold_prices`.
 | Key | Only sent to SoldComps. `GET /api/sold/status` says whether it works and how many credits are left |
 | Phone copy | The copy on claude.ai cannot do lookups: type the prices there |
 
+## Scan a whole set
+
+Ask Claude, for example: *"Scan OP-06"*. It goes from every card in the set to one PDF with card pictures, sorted into
+**Worth buying**, **Needs exploration** and **Not worth buying**.
+
+| Step | What happens | Command | Credits |
+|---|---|---|---|
+| 1. Filter | Keeps every alternate art, SP, manga, Treasure Rare, gold and Golden DON, and normal Secret or Super Rares worth €15 or more raw. OP-06 goes from 151 cards to 32 | `node scan.js filter OP-06` | free |
+| 2. Research | Claude looks up the release date, reprints and popular characters, once for the set | `node scan.js research OP-06 research.json` | free |
+| 3. Free prices | Cardmarket prices and a PSA 10 index for every kept card | `node scan.js analyze OP-06` | free |
+| 4. Your OK | Claude says how many cards need sold prices and what that costs, and waits for your answer | `node scan.js status OP-06` | free |
+| 5. Sold prices | eBay sold prices for those cards | `node scan.js analyze OP-06 --lookups needed` | about 50 a card, at most 80 |
+| 6. PDF | A full report page for the first two categories, and the PDF with every card | `node scan.js summary OP-06` | free |
+
+Each card is checked against five strategies: raw flip, buy raw and grade, buy raw, grade, then hold, buy graded and hold, and
+buy graded and flip. It is listed under the best one, with the most worth paying ("up to"). A card can be worth buying at that
+price while today's cheapest copy costs more: the PDF shows both. A price without real sales behind it never
+gives "Worth buying".
+
+Everything is saved in `scans/OP-06/` after each card, so a scan can stop and go on later. Git ignores that folder. The links to the full reports
+in the PDF work only on this computer.
+
+Card lists and pictures come from the [OPTCG API](https://optcgapi.com) (English sets only), Cardmarket prices from
+[TCGGraph](https://tcggraph.com). Both are free sites, so the calculator saves their answers and asks slowly.
+
 ## Use it with an AI
 
 The setup script finds the paths on your computer itself. Run it from the folder:
@@ -89,27 +115,36 @@ need `npm start` for it.
 
 Run the setup again if you move the folder or change your Node.js version, because it saves both paths.
 
-### Claude skill for card reports
+### Claude skills
 
-The skill `one-piece-card-report` researches a card and writes the full report. It works with or without the
-MCP tools, because it carries its own copy of the formulas.
+Four skills tell Claude how to work with the calculator. They also work without the MCP tools, because each one carries
+its own copy of the formulas.
+
+| Skill | What it is for |
+|---|---|
+| `one-piece-workflow` | The overview: the order of the steps, and which skill or tool to use when |
+| `one-piece-set-filter` | Cleans up a set: drops the filler, keeps the rare versions |
+| `one-piece-card-report` | Researches one card and writes its full report |
+| `one-piece-set-summary` | Puts all analyses of a set into one PDF |
 
 | Where | How |
 |---|---|
 | Claude Code | `npm run setup:skill`, then start a new session |
-| Claude app (web, desktop, phone) | `npm run build:skill`, then upload `dist/one-piece-card-report.skill` where you manage your skills |
+| Claude app (web, desktop, phone) | `npm run build:skill`, then upload each `.skill` file from `dist/` where you manage your skills |
 
-Then ask, for example: *"Should I hold an OP05-119 Luffy alternate art PSA 10 for 115 EUR?"* Claude looks up raw card
-prices, release dates, reprints and news itself. It gets the sold prices of graded cards with `find_sold_prices`, or with
-the SoldComps connector in the Claude app (5 free lookups a day), and otherwise asks you to paste them.
-Run the command again after changing the calculator, so the skill uses the same rules.
+Then ask, for example: *"Scan OP-06"* or *"Should I hold an OP05-119 Luffy alternate art PSA 10 for 115 EUR?"* For a single card
+Claude looks up raw card prices, release dates, reprints and news itself. It gets the sold prices of graded cards with
+`find_sold_prices`, or with the SoldComps connector in the Claude app (5 free lookups a day), and otherwise asks you to paste them.
+Run the command again after changing the calculator, so the skills use the same rules. Set scans need internet access to the
+sites above, so they work best in Claude Code on your computer.
 
 ### Example question for the tools
 
 Ask, for example: *"Find the last five sold prices of OP05-119 Luffy PSA 10 on eBay.de and check whether 280 EUR is a good price to flip."*
 
 Tools: `check_raw_card`, `check_slab_flip`, `check_slab_hold`, `check_grading`, `check_cards_batch` (up to 200 cards at once),
-`make_card_report`, `find_sold_prices` (eBay sold prices through SoldComps) and `get_settings`.
+`make_card_report`, `find_sold_prices` (eBay sold prices through SoldComps) and `get_settings`. For a whole set:
+`filter_set`, `save_set_research`, `analyze_set`, `set_scan_status` and `make_set_summary`.
 
 ### Other AIs and scripts
 
@@ -129,6 +164,8 @@ OpenAPI format that many AI tools accept. The AI has to run on the same computer
 | GET | `/api/sold/status` | Whether a SoldComps key is set and how many credits are left. Free |
 | POST | `/api/report` | Full report on one card: `{"check": "hold", "card": {...}}`. Add `"save": true` to keep it as a page |
 | GET | `/api/reports` | The saved report pages |
+| POST | `/api/sets/OP-06/filter`, `/research`, `/analyze`, `/summary` | The steps of a [set scan](#scan-a-whole-set). `analyze` with `{"lookups": "needed"}` uses SoldComps credits |
+| GET | `/api/sets/OP-06/status` | Where a set scan stands, and what the lookups would cost. Free |
 | GET, PATCH, PUT, DELETE | `/api/settings` | Read, change or reset the rules and fees |
 | GET | `/api` | This list, as JSON |
 | GET | `/openapi.json` | OpenAPI 3.1 description |
@@ -260,13 +297,18 @@ curl -X PATCH http://127.0.0.1:8787/api/settings -H "Content-Type: application/j
 | `server.js` | Local web server and REST API |
 | `mcp.js` | MCP server for AI assistants |
 | `soldcomps.js` | Looks up eBay sold prices through SoldComps |
+| `scan.js` | A whole set: filter, research, prices, verdicts and the summary PDF |
+| `sets.js`, `tcggraph.js` | Card lists of a set, and Cardmarket prices of a card |
+| `pdf.js`, `web.js` | Writes the PDF; shared web access with saved answers |
+| `scans/` | Your set scans. Git ignores them |
 | `.env.example` | Where the SoldComps key goes: copy it to `.env` |
 | `.env`, `cache/` | Your SoldComps key and its saved answers. Both stay on your computer: git ignores them |
 | `setup-mcp.js` | Connects the MCP server to Claude Code, Claude Desktop or another MCP app |
-| `skill/` | The Claude skill for card reports |
-| `setup-skill.js` | Packs the skill for the Claude app and installs it for Claude Code |
+| `skill/` | The four Claude skills |
+| `setup-skill.js` | Packs the skills for the Claude app and installs them for Claude Code |
 | `Start calculator.command`, `Start calculator.bat` | Double-click start files for macOS and Windows |
 | `test.js` | Checks the formulas against the plan's tables, the API and the MCP server: `npm test` |
+| `test-scan.js`, `fixtures/` | Checks the set scan with fake sites, so without internet or credits. Part of `npm test` |
 
 ## Good to know
 

@@ -716,6 +716,72 @@ const SOLD_SCHEMA = {
   required: ['code']
 };
 
+/* ---------- a whole set: filter, research, analyse, summary ---------- */
+
+const SET_PROP = { type: 'string', description: 'The set, e.g. "OP-06", "EB-01", "PRB-01" or "ST-01". English sets only.' };
+const FINDINGS_PROP = { type: 'array', maxItems: 30, items: { type: 'object', properties: { side: { type: 'string', enum: ['for', 'against', 'open'] }, text: { type: 'string' }, source: { type: 'string' }, url: { type: 'string' } }, required: ['side', 'text'] }, description: 'Facts with sources, one or two plain sentences each, with the number and date.' };
+const SET_TOOLS = [
+  {
+    name: 'filter_set',
+    description: 'Step 1 of a set scan. Gets every card of a One Piece set (free OPTCG API, English) and keeps only the versions worth looking at: every alternate art, SP, manga, Treasure Rare, gold and Golden DON, plus Secret or Super Rare normal arts worth at least €15 raw. Saves the list in scans/<set>/ and returns the kept cards and their characters, to research which are popular.',
+    inputSchema: { type: 'object', properties: { set: SET_PROP, minRaw: { type: 'number', minimum: 0, description: 'Lowest raw price in EUR for a normal-art Secret or Super Rare to be kept. Default: the bottom of the raw flip band (15).' }, refresh: { type: 'boolean', description: 'Fetch the card list again even if it was fetched today.' } }, required: ['set'] }
+  },
+  {
+    name: 'save_set_research',
+    description: 'Step 2 of a set scan. Saves what you found out once for the whole set: release date, reprint news, which characters are popular and which are not (use the character names filter_set returned), and findings with sources. Per-card notes go in "cards". Every analysed card is judged again with it. Returns which characters still have unknown popularity.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        set: SET_PROP,
+        released: { type: 'string', description: 'When the set came out in English: "YYYY-MM" or "YYYY-MM-DD".' },
+        reprint: { type: 'string', enum: ['none', 'rumour', 'confirmed'], description: 'Reprint or restock of this set: none = you looked at Bandai\'s news and found nothing, rumour = not official, confirmed = announced by Bandai.' },
+        popular: { type: 'array', items: { type: 'string' }, description: 'Characters that are popular, e.g. ["Roronoa Zoro", "Sanji", "Nami"].' },
+        notPopular: { type: 'array', items: { type: 'string' }, description: 'Characters that are not popular.' },
+        findings: FINDINGS_PROP,
+        cards: { type: 'object', description: 'Notes for single cards, keyed by card id: {"OP06-118_p1": {"popular": true, "reprint": "none", "comment": "...", "findings": [...]}}.' }
+      },
+      required: ['set']
+    }
+  },
+  {
+    name: 'analyze_set',
+    description: 'Step 3 of a set scan. For each kept card: free Cardmarket prices and a PSA 10 index from TCGGraph, and, only with lookups "needed", eBay sold prices through SoldComps for the cards that could work graded (this spends the user\'s credits: get their OK first, with the cost from set_scan_status). Then the calculator judges every strategy (raw flip, buy raw and grade, grade then hold, buy graded and hold, buy graded and flip) and puts the card in Worth buying, Needs exploration or Not worth buying. Does up to 12 cards a call: call again while "left" is above 0. Cards already done today are not fetched again.',
+    inputSchema: { type: 'object', properties: { set: SET_PROP, lookups: { description: '"none" (free prices only, the default), "needed" (SoldComps for the cards the free screen picks) or a list of card ids to look up.', oneOf: [{ type: 'string', enum: ['none', 'needed'] }, { type: 'array', items: { type: 'string' } }] }, ids: { type: 'array', items: { type: 'string' }, description: 'Only these cards, e.g. ["OP06-118_p1"]. Default: all kept cards.' }, refresh: { type: 'boolean', description: 'Fetch prices again even if fetched today. Lookups again cost credits.' } }, required: ['set'] }
+  },
+  {
+    name: 'set_scan_status',
+    description: 'Where a set scan stands: how many cards are priced, which characters still have unknown popularity, how many SoldComps lookups the free screen asks for and what they would cost in credits, how many credits are left, the count per category, and the next step. Free.',
+    inputSchema: { type: 'object', properties: { set: SET_PROP }, required: ['set'] }
+  },
+  {
+    name: 'make_set_summary',
+    description: 'Step 4 of a set scan. Writes a full report page for every card in Worth buying and Needs exploration, and one PDF with card pictures: Worth buying, Needs exploration and Not worth buying, each split by strategy (or by reason), with the most worth paying for each card. Returns the file path and the cards per category.',
+    inputSchema: { type: 'object', properties: { set: SET_PROP }, required: ['set'] }
+  }
+];
+
+const Scan = require('./scan.js');
+const Sets = require('./sets.js');
+const web = require('./web.js');
+const ids = v => (v == null ? undefined : Array.isArray(v) ? v.map(String).slice(0, 300) : String(v).split(/[,;\s]+/).filter(Boolean).slice(0, 300));
+async function setScan(name, args) {
+  if (args == null || typeof args !== 'object' || Array.isArray(args)) throw new ApiError('Input must be a JSON object');
+  try {
+    if (name === 'filter_set') return await Scan.filterSet({ set: args.set, minRaw: num(args, 'minRaw', { def: 0, max: 10000 }), refresh: bool(args, 'refresh') });
+    if (name === 'save_set_research') return Scan.saveResearch(args);
+    if (name === 'analyze_set') {
+      const lookups = Array.isArray(args.lookups) ? ids(args.lookups) : oneOf(args, 'lookups', ['none', 'needed'], 'none');
+      return await Scan.analyzeSet({ set: args.set, lookups, ids: ids(args.ids), refresh: bool(args, 'refresh'), today: today() });
+    }
+    if (name === 'set_scan_status') return await Scan.status({ set: args.set });
+    if (name === 'make_set_summary') return await Scan.makeSummary({ set: args.set, today: today() });
+  } catch (e) {
+    if (e instanceof Scan.ScanError || e instanceof Sets.SetError || e instanceof web.WebError || e instanceof Sold.SoldError) throw new ApiError(e.message, e.status);
+    throw e;
+  }
+  throw new ApiError(`Unknown tool ${JSON.stringify(name)}`);
+}
+
 const objectSchema = sch => ({ type: 'object', properties: sch.properties, required: sch.required });
 
 function mcpTools() {
@@ -732,9 +798,10 @@ function mcpTools() {
   });
   tools.push({
     name: 'find_sold_prices',
-    description: 'Look up recent eBay SOLD prices of one graded One Piece card through SoldComps.io: the last five sales in EUR (newest first), how many sold in the last 30 days, and every listing used or left out with the reason. Pass the answer\'s "sales" and "sales30" to check_slab_flip, check_slab_hold or make_card_report, or its "average" as psa10 to check_grading. Uses SoldComps credits (2,000 free a month, about 120 a lookup); the same card again within 12 hours is free. Needs the user\'s SoldComps key in the calculator\'s .env file.',
+    description: 'Look up recent eBay SOLD prices of one graded One Piece card through SoldComps.io: the last five sales in EUR (newest first), how many sold in the last 30 days, and every listing used or left out with the reason. Pass the answer\'s "sales" and "sales30" to check_slab_flip, check_slab_hold or make_card_report, or its "average" as psa10 to check_grading. Uses SoldComps credits (2,000 free a month, about 50 a lookup, at most 120); the same card again within 12 hours is free. Needs the user\'s SoldComps key in the calculator\'s .env file.',
     inputSchema: SOLD_SCHEMA
   });
+  tools.push(...SET_TOOLS);
   tools.push({
     name: 'get_settings',
     description: 'Show the rules and fees the calculator uses (eBay account type, fees, grading cost, budget) and what each one means.',
@@ -744,18 +811,19 @@ function mcpTools() {
 }
 
 const TOOL_TYPES = Object.fromEntries(Object.entries(SCHEMAS).map(([type, sch]) => [sch.tool, type]));
-const isTool = name => name in TOOL_TYPES || ['check_cards_batch', 'make_card_report', 'find_sold_prices', 'get_settings'].includes(name);
+const isTool = name => name in TOOL_TYPES || ['check_cards_batch', 'make_card_report', 'find_sold_prices', 'get_settings'].includes(name) || SET_TOOLS.some(t => t.name === name);
 
 function callTool(name, args) {
   if (name === 'get_settings') return settingsInfo();
   if (name === 'check_cards_batch') return batch(args);
   if (name === 'make_card_report') return report(args, true);
   if (name === 'find_sold_prices') return soldPrices(args || {}); // a promise: it asks SoldComps
+  if (SET_TOOLS.some(t => t.name === name)) return setScan(name, args || {}); // a promise too
   if (TOOL_TYPES[name]) return evaluate(TOOL_TYPES[name], args || {});
   throw new ApiError(`Unknown tool ${JSON.stringify(name)}`);
 }
 
-const ABOUT = 'Checks whether a One Piece TCG card is worth buying, grading or holding, using the owner\'s trading plan (20 Dec 2026). All money is in EUR, before tax. The checks need recent SOLD prices from eBay.de and the Cardmarket trend price. find_sold_prices (GET /api/sold) gets the eBay sold prices of graded cards through SoldComps.io when a key is set. Answers are calculations, not financial advice.';
+const ABOUT = 'Checks whether a One Piece TCG card is worth buying, grading or holding, using the owner\'s trading plan (20 Dec 2026). All money is in EUR, before tax. The checks need recent SOLD prices from eBay.de and the Cardmarket trend price. find_sold_prices (GET /api/sold) gets the eBay sold prices of graded cards through SoldComps.io when a key is set. A whole set can be scanned with filter_set, save_set_research, analyze_set and make_set_summary (POST /api/sets/OP-06/filter and so on). Answers are calculations, not financial advice.';
 
 function index() {
   return {
@@ -768,6 +836,11 @@ function index() {
       { method: 'GET', path: '/api/reports', does: 'The saved HTML reports.' },
       { method: 'GET', path: '/api/sold', does: 'Recent eBay sold prices of one graded card, through SoldComps: ?code=OP06-119&version=sa&grade=PSA 10. Uses credits.' },
       { method: 'GET', path: '/api/sold/status', does: 'Whether a SoldComps key is set and how many credits are left. Free.' },
+      { method: 'POST', path: '/api/sets/{set}/filter', does: 'Set scan step 1: keep the versions worth looking at. {"minRaw": 15}' },
+      { method: 'POST', path: '/api/sets/{set}/research', does: 'Set scan step 2: release date, reprints, popular characters, findings.' },
+      { method: 'POST', path: '/api/sets/{set}/analyze', does: 'Set scan step 3: prices and verdicts, up to 12 cards a call. {"lookups": "none" | "needed"}. "needed" uses SoldComps credits.' },
+      { method: 'GET', path: '/api/sets/{set}/status', does: 'Where a set scan stands, lookups needed and their credit cost. Free.' },
+      { method: 'POST', path: '/api/sets/{set}/summary', does: 'Set scan step 4: report pages and one PDF.' },
       { method: 'GET', path: '/api/settings', does: 'Rules and fees in use, with descriptions.' },
       { method: 'PATCH', path: '/api/settings', does: 'Change some settings, e.g. {"account": "business"}. Saved in settings.json.' },
       { method: 'DELETE', path: '/api/settings', does: 'Go back to the plan defaults.' },
@@ -816,6 +889,17 @@ function openapi(serverUrl) {
     }
   };
   paths['/api/sold/status'] = { get: { operationId: 'sold_status', summary: 'Whether a SoldComps key is set and how many credits are left.', responses: { 200: ok } } };
+  const setParam = [{ name: 'set', in: 'path', required: true, schema: { type: 'string' }, description: SET_PROP.description }];
+  const bodyOf = tool => {
+    const { inputSchema } = SET_TOOLS.find(t => t.name === tool);
+    const props = Object.assign({}, inputSchema.properties);
+    delete props.set;
+    return { required: false, content: { 'application/json': { schema: { type: 'object', properties: props } } } };
+  };
+  for (const [step, tool] of [['filter', 'filter_set'], ['research', 'save_set_research'], ['analyze', 'analyze_set'], ['summary', 'make_set_summary']]) {
+    paths[`/api/sets/{set}/${step}`] = { post: { operationId: tool, summary: SET_TOOLS.find(t => t.name === tool).description, parameters: setParam, requestBody: bodyOf(tool), responses: { 200: ok, 400: error } } };
+  }
+  paths['/api/sets/{set}/status'] = { get: { operationId: 'set_scan_status', summary: SET_TOOLS.find(t => t.name === 'set_scan_status').description, parameters: setParam, responses: { 200: ok } } };
   paths['/api/settings'] = {
     get: { operationId: 'get_settings', summary: 'Rules and fees in use, with descriptions.', responses: { 200: ok } },
     patch: {
@@ -835,4 +919,4 @@ function openapi(serverUrl) {
 
 const soldStatus = () => Sold.status();
 
-module.exports = { ApiError, soldPrices, soldStatus, evaluate, batch, report, buildReport, reportPage, listReports, readReport, settings, settingsInfo, saveSettings, resetSettings, mcpTools, callTool, isTool, index, openapi, ABOUT, SETTINGS_FILE };
+module.exports = { ApiError, soldPrices, soldStatus, setScan, researchList, evaluate, batch, report, buildReport, reportPage, listReports, readReport, settings, settingsInfo, saveSettings, resetSettings, mcpTools, callTool, isTool, index, openapi, ABOUT, SETTINGS_FILE };

@@ -398,7 +398,167 @@
     return [a, b];
   }
 
-  const Calc = { DEFAULTS, SCENARIOS, customScenario, monthsBetween, channels, mainChannel, channel, net, grossFor, raw, slab, hold, grade, gradeCost, bgsCost, readyWindow, priceFrom, monthlyPot, VERSIONS, version, grader, certCheck, SAME, CHECK_PRICE };
+  /* ---------- a whole set: every way to make money with one card, without an asking price ----------
+     c: {trend, avg30, raw (cheapest English copy), rawUnsure, sales (PSA 10 sold prices, newest first),
+         sales30, psa10Index (EUR, an index, not sales), rarity, popular (true, false or null = not checked),
+         release (Date), reprint}
+     Each strategy says whether it fits ('yes', 'maybe' or 'no'), the most worth paying, and why.
+     The same rules as the single checks, so a "yes" here is a "yes" there at that price. */
+  const STRATEGIES = [
+    { id: 'gradehold', name: 'Buy raw, grade, then hold', buys: 'raw card', check: 'grade' },
+    { id: 'hold', name: 'Buy graded and hold', buys: 'PSA 10', check: 'hold' },
+    { id: 'grade', name: 'Buy raw and grade', buys: 'raw card', check: 'grade' },
+    { id: 'slabflip', name: 'Buy graded and flip', buys: 'PSA 10', check: 'slab' },
+    { id: 'rawflip', name: 'Raw flip', buys: 'raw card', check: 'raw' }
+  ];
+  // Why a card is not worth buying, most telling first.
+  const SKIP_REASONS = [
+    { id: 'reprint', name: 'Reprint or restock confirmed' },
+    { id: 'cheap', name: 'Too cheap to trade' },
+    { id: 'grading', name: 'Grading does not pay' },
+    { id: 'holdrules', name: 'Fails the hold rules' },
+    { id: 'slow', name: 'Sells too slowly' },
+    { id: 'falling', name: 'Price is falling' }
+  ];
+  const FIT = { no: 0, maybe: 1, yes: 2 };
+  const worst = (a, b) => (FIT[a] <= FIT[b] ? a : b);
+  const option = (id, fit, buyUpTo, reasons, extra) => Object.assign({
+    id, name: STRATEGIES.find(x => x.id === id).name, fit,
+    buyUpTo: buyUpTo > 0 ? Math.round(buyUpTo * 100) / 100 : null,
+    buys: STRATEGIES.find(x => x.id === id).buys, reasons: reasons.filter(Boolean), code: null, recheck: null
+  }, extra);
+  const addMonths = (d, n) => new Date(d.getFullYear(), d.getMonth() + n, d.getDate());
+  const ymdOf = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+
+  // Fewer than three PSA 10 sales are not enough to trust as a price.
+  const soldPsa10 = c => (c.sales && c.sales.length ? c.sales : null);
+  const trusted = c => !!(soldPsa10(c) && c.sales.length >= 3);
+
+  function rawFlipOption(c, s, today) {
+    if (!(c.trend > 0)) return option('rawflip', 'maybe', null, ['No Cardmarket trend price found.']);
+    const r = raw({ trend: c.trend, ask: (c.trend * s.rawMaxPct) / 100, ship: 0, fees: 0, avg30: c.avg30 || 0, release: c.release, reprint: c.reprint, unconfirmed: c.rawUnsure }, s, today);
+    const profit = { profit: Math.round(r.profit * 100) / 100 };
+    if (c.reprint === 'confirmed') return option('rawflip', 'no', r.maxAsk, ['A reprint or restock is confirmed.'], Object.assign({ code: 'reprint' }, profit));
+    if (c.trend < s.rawLow) return option('rawflip', 'no', r.maxAsk, [`Trend ${eur(c.trend)} is under ${eur(s.rawLow)}: about ${eur(r.profit)} profit per sale.`], Object.assign({ code: 'cheap' }, profit));
+    const doubts = [];
+    if (r.spike) doubts.push(r.flags[0]);
+    if (c.trend > s.rawHigh) doubts.push(`Trend ${eur(c.trend)} is above the ${eur(s.rawLow)}–${eur(s.rawHigh)} band that sells fastest.`);
+    if (c.rawUnsure) doubts.push('Cardmarket and TCGplayer prices disagree a lot: check that it is the right printing.');
+    if (doubts.length) return option('rawflip', 'maybe', r.maxAsk, doubts, profit);
+    return option('rawflip', 'yes', r.maxAsk, [`Trend ${eur(c.trend)}, in the band that sells fastest. About ${eur(r.profit)} profit if it sells at trend.`], profit);
+  }
+
+  function gradeOption(c, s) {
+    const sold = soldPsa10(c);
+    const psa10 = sold ? priceFrom(sold, c.sales30, s).value : c.psa10Index;
+    const rawPrice = c.raw > 0 ? c.raw : c.trend;
+    if (!(rawPrice > 0)) return option('grade', 'maybe', null, ['No raw price found.']);
+    if (!(psa10 > 0)) return option('grade', 'maybe', null, ['No PSA 10 price found.']);
+    const sure = trusted(c) && !c.rawUnsure;
+    const g = settle({ unconfirmed: !sure }, grade({ raw: rawPrice, rawValue: c.trend || rawPrice, psa10, p10: s.p10, cost: 0, channel: 'auto', sales30: c.sales30, reprint: c.reprint }, s), '');
+    const maxRaw = g.ev / (1 + s.target / 100) - g.cost;
+    const where = sold ? `PSA 10 sells for about ${eur(psa10)}${sure ? '' : ` (only ${sold.length} sale${sold.length === 1 ? '' : 's'})`}` : `PSA 10 index about ${eur(psa10)}, not sales`;
+    const extra = { profit: Math.round(g.profit * 100) / 100, psa10: Math.round(psa10 * 100) / 100, gradingCost: Math.round(g.cost * 100) / 100 };
+    if (c.reprint === 'confirmed') return option('grade', 'no', maxRaw, ['A reprint or restock is confirmed.'], Object.assign({ code: 'reprint' }, extra));
+    if (g.vsRaw <= 0) return option('grade', 'no', maxRaw, [`${where}: selling the card raw leaves more than grading it.`], Object.assign({ code: 'grading' }, extra));
+    if (g.verdict === 'no') return option('grade', 'no', maxRaw, [`${where}, below the ${eur(g.breakEven)} break-even for a ${eur(rawPrice)} card.`], Object.assign({ code: 'grading' }, extra));
+    const reasons = [`${where}. Expected profit ${eur(g.profit)} on ${eur(g.total)}, card and grading.`];
+    let fit = g.verdict;
+    if (g.verdict === 'maybe' && !g.unsure) reasons.push(`Above break-even but under ${eur(g.sendAbove)}, where grading makes your ${s.target}%.`);
+    if (!sure) reasons.push(sold ? 'Too few PSA 10 sales to trust the price.' : 'Look up PSA 10 sold prices before you buy.');
+    if (c.rawUnsure) reasons.push('Cardmarket and TCGplayer prices disagree a lot: check that it is the right printing.');
+    if (fit === 'yes' && c.sales30 != null && c.sales30 < s.sellSales) {
+      fit = 'maybe';
+      reasons.push(`Only ${c.sales30} PSA 10 sale${c.sales30 === 1 ? '' : 's'} in 30 days: hard to sell.`);
+    }
+    return option('grade', fit, maxRaw, reasons, extra);
+  }
+
+  // The hold rules for a PSA 10 bought at `ask`. Popularity not checked counts as unknown, not as a fail.
+  function holdOption(id, c, s, today, ask) {
+    const sold = soldPsa10(c);
+    const ver = version(c.rarity);
+    if (!sold) {
+      if (ver && ver.scarce === false) return option(id, 'no', null, ['Not a scarce version.'], { code: 'holdrules' });
+      if (c.popular === false) return option(id, 'no', null, ['Not a popular character.'], { code: 'holdrules' });
+      return option(id, 'maybe', null, [`No PSA 10 sales checked${c.psa10Index > 0 ? `; the index says about ${eur(c.psa10Index)}` : ''}.`]);
+    }
+    const p = priceFrom(sold, c.sales30, s);
+    const h = hold({ sales: sold, sales30: c.sales30, ask: ask == null ? p.value : ask, ship: 0, fees: 0, rarity: c.rarity, popular: !!c.popular, release: c.release, reprint: c.reprint, unconfirmed: !trusted(c), grade: 'PSA 10' }, s, today);
+    const checks = h.checks.map(x => (/^Popular/.test(x.label) && c.popular == null ? Object.assign({}, x, { ok: null }) : x));
+    const failed = checks.filter(x => x.ok === false);
+    const open = checks.filter(x => x.ok == null);
+    const tooNew = failed.length === 1 && /out for/.test(failed[0].label);
+    const extra = { average: Math.round(p.value * 100) / 100, rules: checks.map(x => ({ rule: x.label, pass: x.ok })) };
+    if (tooNew) {
+      const when = c.release ? ymdOf(addMonths(c.release, s.waitMonths)) : null;
+      return option(id, 'maybe', p.value, [`The set is newer than ${s.waitMonths} months: wait${when ? ` and check again on ${when}` : ''}.`], Object.assign({ recheck: when }, extra));
+    }
+    if (failed.length) return option(id, 'no', p.value, failed.map(x => `Fails: ${x.label}.`), Object.assign({ code: c.reprint === 'confirmed' ? 'reprint' : 'holdrules' }, extra));
+    const reasons = [];
+    if (open.length) reasons.push(`Not checked yet: ${open.map(x => x.label.toLowerCase()).join('; ')}.`);
+    if (!trusted(c)) reasons.push(`Only ${sold.length} PSA 10 sale${sold.length === 1 ? '' : 's'} found: too few to trust.`);
+    if (p.direction === 'down') reasons.push(`The price is falling: the newest two sales average ${eur(p.recent)}.`);
+    if (!reasons.length) reasons.push(`Passes all ${checks.length} hold rules at a ${eur(p.value)} average, ${c.sales30} sales in 30 days.`);
+    return option(id, open.length || !trusted(c) || p.direction === 'down' ? 'maybe' : 'yes', p.value, reasons, extra);
+  }
+
+  function slabFlipOption(c, s, today) {
+    const sold = soldPsa10(c);
+    const list = sold || (c.psa10Index > 0 ? [c.psa10Index] : null);
+    if (!list) return option('slabflip', 'maybe', null, ['No PSA 10 price found.']);
+    const value = priceFrom(list, c.sales30, s).value;
+    const pctPay = s.account === 'business' ? s.slabPctBusiness : s.slabPctPrivate;
+    const r = slab({ sales: list, sales30: sold ? c.sales30 : null, ask: (value * pctPay) / 100, ship: 0, fees: 0, release: c.release, reprint: c.reprint, unconfirmed: !trusted(c), grade: 'PSA 10' }, s, today);
+    const extra = { profit: Math.round(r.profit * 100) / 100, average: Math.round(value * 100) / 100 };
+    if (c.reprint === 'confirmed') return option('slabflip', 'no', r.maxAsk, ['A reprint or restock is confirmed.'], Object.assign({ code: 'reprint' }, extra));
+    if (r.hourly < s.minHourly) return option('slabflip', 'no', r.maxAsk, [`Even at ${eur(r.maxAsk)} the profit is ${eur(r.profit)}, under ${eur(s.minHourly)} for an hour of work.`], Object.assign({ code: 'cheap' }, extra));
+    if (!sold) return option('slabflip', 'maybe', r.maxAsk, [`PSA 10 index about ${eur(value)}, not sales: look up sold prices first.`], extra);
+    if (c.sales30 != null && c.sales30 < s.sellSales) return option('slabflip', 'no', r.maxAsk, [`Only ${c.sales30} PSA 10 sale${c.sales30 === 1 ? '' : 's'} in 30 days: hard to sell.`], Object.assign({ code: 'slow' }, extra));
+    if (r.price.direction === 'down') return option('slabflip', 'no', r.maxAsk, [`The price is falling: the newest two sales average ${eur(r.price.recent)}.`], Object.assign({ code: 'falling' }, extra));
+    const doubts = [];
+    if (!trusted(c)) doubts.push(`Only ${sold.length} PSA 10 sale${sold.length === 1 ? '' : 's'} found: too few to trust.`);
+    if (r.price.confidence === 'low') doubts.push(`The sales are far apart (${eur(r.price.low)}–${eur(r.price.high)}): the price is unsure.`);
+    if (doubts.length) return option('slabflip', 'maybe', r.maxAsk, doubts, extra);
+    return option('slabflip', 'yes', r.maxAsk, [`Only if you find one at ${eur(r.maxAsk)} or less (${pctPay}% of the ${eur(value)} average): about ${eur(r.profit)} profit.`], extra);
+  }
+
+  function options(c, s, today) {
+    const g = gradeOption(c, s);
+    const rawPrice = c.raw > 0 ? c.raw : c.trend;
+    const h = holdOption('gradehold', c, s, today, rawPrice > 0 ? rawPrice + gradeCost(s) : null);
+    // Grade, then hold: both must fit. Pay at most what still leaves grading worth it and the slab under its average.
+    const gh = g.fit === 'no'
+      ? option('gradehold', 'no', null, ['Grading does not pay.'], { code: g.code })
+      : option('gradehold', worst(g.fit, h.fit), Math.min(g.buyUpTo || Infinity, h.average != null ? h.average - gradeCost(s) : Infinity),
+        [...(h.fit === 'no' ? h.reasons : []), ...(g.fit !== 'yes' ? g.reasons : []), ...(h.fit === 'maybe' ? h.reasons : []),
+          ...(g.fit === 'yes' && h.fit === 'yes' ? [`Grading pays (${eur(g.profit)} expected) and a PSA 10 passes the hold rules.`] : [])],
+        { code: h.fit === 'no' ? h.code : null, recheck: h.recheck, rules: h.rules });
+    if (gh.buyUpTo === Infinity) gh.buyUpTo = null;
+    return [gh, holdOption('hold', c, s, today), g, slabFlipOption(c, s, today), rawFlipOption(c, s, today)];
+  }
+
+  // Worth buying: a strategy fits. Needs exploration: none fits but one might. Not worth buying: none can.
+  function category(opts) {
+    const ordered = STRATEGIES.map(x => opts.find(o => o.id === x.id)).filter(Boolean);
+    for (const [fit, cat] of [['yes', 'worth'], ['maybe', 'explore']]) {
+      const hits = ordered.filter(o => o.fit === fit);
+      if (hits.length) return { category: cat, best: hits[0].id, also: hits.slice(1).map(o => o.id), reason: null };
+    }
+    const codes = ordered.map(o => o.code);
+    return { category: 'skip', best: null, also: [], reason: (SKIP_REASONS.find(r => codes.includes(r.id)) || SKIP_REASONS[1]).id };
+  }
+
+  // Before spending credits on PSA 10 sold prices: could a graded strategy work at all?
+  // Yes for a scarce version of a character that is not known to be unpopular, or when the free PSA 10 index
+  // does not already rule grading out.
+  function needsLookup(c, s) {
+    const ver = version(c.rarity);
+    if (ver && ver.scarce && c.popular !== false) return true;
+    return gradeOption(Object.assign({}, c, { sales: null }), s).fit !== 'no';
+  }
+
+  const Calc = { DEFAULTS, SCENARIOS, customScenario, monthsBetween, channels, mainChannel, channel, net, grossFor, raw, slab, hold, grade, gradeCost, bgsCost, readyWindow, priceFrom, monthlyPot, VERSIONS, version, grader, certCheck, SAME, CHECK_PRICE, STRATEGIES, SKIP_REASONS, options, category, needsLookup };
   root.Calc = Calc;
   if (typeof module !== 'undefined' && module.exports) module.exports = Calc;
 })(typeof window !== 'undefined' ? window : globalThis);

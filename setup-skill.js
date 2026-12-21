@@ -1,10 +1,10 @@
 #!/usr/bin/env node
-/* Packs the Claude skill in skill/ together with the calculator's formulas.
+/* Packs the Claude skills in skill/ together with the calculator's formulas.
 
-   node setup-skill.js                make dist/one-piece-card-report.skill, to upload in the Claude app
-   node setup-skill.js --claude-code  also install it for Claude Code, in all your projects
+   node setup-skill.js                make dist/<name>.skill for each skill, to upload in the Claude app
+   node setup-skill.js --claude-code  also install them for Claude Code, in all your projects
 
-   Run it again after changing the calculator, so the skill uses the same rules. */
+   Run it again after changing the calculator, so the skills use the same rules. */
 'use strict';
 
 const fs = require('fs');
@@ -13,10 +13,10 @@ const path = require('path');
 const { spawnSync } = require('child_process');
 const api = require('./api.js');
 
-const NAME = 'one-piece-card-report';
-const SOURCE = path.join(__dirname, 'skill', NAME);
+const NAMES = ['one-piece-workflow', 'one-piece-set-filter', 'one-piece-card-report', 'one-piece-set-summary'];
+const CARD_REPORT = 'one-piece-card-report'; // has its own script and the list of fields; the others get scan.js
+const LIB = ['calc.js', 'report.js', 'api.js', 'soldcomps.js', 'web.js', 'sets.js', 'tcggraph.js', 'pdf.js', 'scan.js'];
 const DIST = path.join(__dirname, 'dist');
-const BUILT = path.join(DIST, NAME);
 
 // The field list comes from the same descriptions the AI tools use.
 function fieldsPage() {
@@ -30,40 +30,50 @@ function fieldsPage() {
   return `# Fields for \`card\`\n\nAll money is in EUR. Leave out what you do not know.\n\n${parts.join('\n')}`;
 }
 
-function build() {
-  fs.rmSync(BUILT, { recursive: true, force: true });
+function build(name) {
+  const built = path.join(DIST, name);
+  fs.rmSync(built, { recursive: true, force: true });
   fs.mkdirSync(DIST, { recursive: true });
-  fs.cpSync(SOURCE, BUILT, { recursive: true });
-  const lib = path.join(BUILT, 'scripts', 'lib');
+  fs.cpSync(path.join(__dirname, 'skill', name), built, { recursive: true });
+  const lib = path.join(built, 'scripts', 'lib');
   fs.mkdirSync(lib, { recursive: true });
-  for (const f of ['calc.js', 'report.js', 'api.js', 'soldcomps.js']) fs.copyFileSync(path.join(__dirname, f), path.join(lib, f));
-  fs.mkdirSync(path.join(BUILT, 'references'), { recursive: true });
-  fs.writeFileSync(path.join(BUILT, 'references', 'fields.md'), fieldsPage());
+  for (const f of LIB) fs.copyFileSync(path.join(__dirname, f), path.join(lib, f));
+  if (name !== CARD_REPORT) {
+    fs.copyFileSync(path.join(__dirname, 'skill', 'shared', 'scan.js'), path.join(built, 'scripts', 'scan.js'));
+    return;
+  }
+  fs.mkdirSync(path.join(built, 'references'), { recursive: true });
+  fs.writeFileSync(path.join(built, 'references', 'fields.md'), fieldsPage());
 }
 
-function pack() {
-  const file = path.join(DIST, `${NAME}.skill`);
-  const zip = path.join(DIST, `${NAME}.zip`);
+function pack(name) {
+  const file = path.join(DIST, `${name}.skill`);
+  const zip = path.join(DIST, `${name}.zip`);
   fs.rmSync(zip, { force: true });
-  let r = spawnSync('zip', ['-qr', zip, NAME], { cwd: DIST });
-  if (r.error) r = spawnSync('tar', ['-a', '-cf', zip, NAME], { cwd: DIST }); // Windows has tar, which writes zip files
+  let r = spawnSync('zip', ['-qr', zip, name], { cwd: DIST });
+  if (r.error) r = spawnSync('tar', ['-a', '-cf', zip, name], { cwd: DIST }); // Windows has tar, which writes zip files
   if (r.error || r.status !== 0) {
-    console.error(`Could not make the zip file. Zip this folder yourself: ${BUILT}`);
-    return 1;
+    console.error(`Could not make the zip file. Zip this folder yourself: ${path.join(DIST, name)}`);
+    return false;
   }
   fs.renameSync(zip, file);
-  console.log(`Skill for the Claude app: ${file}\nUpload it in Claude where you manage your skills.`);
-  return 0;
+  console.log(`  ${file}`);
+  return true;
 }
 
-function claudeCode() {
-  const target = path.join(os.homedir(), '.claude', 'skills', NAME);
+function claudeCode(name) {
+  const target = path.join(os.homedir(), '.claude', 'skills', name);
   fs.rmSync(target, { recursive: true, force: true });
   fs.mkdirSync(path.dirname(target), { recursive: true });
-  fs.cpSync(BUILT, target, { recursive: true });
-  console.log(`\nInstalled for Claude Code: ${target}\nStart a new session, then ask about a card or type /${NAME}.`);
+  fs.cpSync(path.join(DIST, name), target, { recursive: true });
+  console.log(`  ${target}`);
 }
 
-build();
-process.exitCode = pack();
-if (process.argv[2] === '--claude-code') claudeCode();
+NAMES.forEach(build);
+console.log('Skills for the Claude app. Upload each one in Claude where you manage your skills:');
+if (!NAMES.map(pack).every(Boolean)) process.exitCode = 1;
+if (process.argv[2] === '--claude-code') {
+  console.log('\nInstalled for Claude Code:');
+  NAMES.forEach(claudeCode);
+  console.log('Start a new session, then ask about a card, or say "scan OP-06".');
+}
