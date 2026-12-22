@@ -596,6 +596,32 @@ function rawGet(port, p, host) {
         assert.ok(has(op17, /3 of the sales used do not say OP17/));
         assert.deepEqual((await zoro({ version: 'sa' })).sales, [84]); // the alternate art of the same code is another card
       });
+      await test('a double set code such as OP14-EB04 is one set', async () => {
+        sell([
+          item("Sengoku - OP07-046 (SP) Op07-046 Op14-Eb04: the Azure Sea's Seven Foil PSA 10", 113.62, '2026-12-15'),
+          item('SENGOKU PSA 10 2026 ONE PIECE OP14-EB04 ENGLISH #OP07-046 SPECIAL ALT ART 7550', 67.29, '2026-12-12'),
+          item('Sengoku OP07-046 SP OP15-EB04 PSA 10', 50, '2026-12-11'),
+          item('Sengoku OP07-046 SP EB04 PSA 10', 51, '2026-12-10')
+        ]);
+        const sengoku = extra => promo(Object.assign({ code: 'OP07-046', version: 'sp' }, extra));
+        const op14 = await sengoku({ printing: 'OP14' });
+        assert.deepEqual(op14.sales, [113.62, 67.29]);
+        assert.equal(reasonOf(op14, 'OP15-EB04'), 'another set (OP15-EB04)');
+        assert.equal(reasonOf(op14, 'SP EB04'), 'another set (EB04)');
+        assert.ok(!has(op14, /do(es)? not say OP14/));
+        assert.deepEqual((await sengoku({ printing: 'OP14-EB04' })).sales, [113.62, 67.29]);
+        assert.deepEqual((await sengoku({ printSet: 'OP-14' })).sales, [113.62, 67.29]); // how a set scan asks
+        assert.equal(reasonOf(await sengoku(), 'Op14-Eb04'), 'another set (OP14-EB04)');
+        sell([
+          item('Roronoa Zoro EB04-007 SP OP17 PSA 10', 649, '2026-12-16'),
+          item('Roronoa Zoro SP OP17 EB04-007 PSA 10', 650, '2026-12-15'), // a set and a card code, not a double code
+          item('Roronoa Zoro EB04-007 SP OP15-EB04 PSA 10', 84, '2026-12-14')
+        ]);
+        const zoro = await promo({ code: 'EB04-007', version: 'sp', printing: 'OP17', refresh: true });
+        assert.deepEqual(zoro.sales, [649, 650]);
+        assert.equal(reasonOf(zoro, 'OP15-EB04'), 'another set (OP15-EB04)');
+        assert.deepEqual((await promo({ code: 'EB04-007', version: 'sp' })).sales, [84]);
+      });
       await test('a list that SoldComps cut off without saying so gets a warning', async () => {
         const list = (n, day) => Array.from({ length: n }, (x, k) => item(`One Piece Luffy OP13-001 ${k < 2 ? '3rd Anniversary Set' : 'Ichiban Kuji Promo'} PSA 10 no. ${k}`, 100, day(k)));
         const luffy = () => promo({ code: 'OP13-001', printing: '3rd Anniversary', refresh: true });

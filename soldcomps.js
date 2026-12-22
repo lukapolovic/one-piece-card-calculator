@@ -179,6 +179,10 @@ const PROMO = /\b(promos?|promotional|anniversary|stamp(ed)?|tournament|prize|cu
 const FILLER = new Set(('xx a an and of the set sets card cards pack packs vol volume edition ed version ver print printing coll collection ' +
   'promo promos promotional stamp stamped foil holo one piece tcg bandai english eng en japanese japan jpn jp sp special alt alternate alternative art aa').split(' '));
 const CARD_CODE = /\b(?:(?:OP|EB|ST|PRB)[\s-]?\d{2}[\s#-]*\d{3}|P-\d{3})\b/gi;
+/* English boosters can carry two set codes: "OP14-EB04" is The Azure Sea's Seven and "OP15-EB04" Adventure on Kami's
+   Island. That is one set, not two. "OP14 EB04-007" is a set and a card code, so the EB part may not have a card number. */
+const DOUBLE_SET = /\bOP[\s-]?(\d{2})[\s\/&+-]*EB[\s-]?(\d{2})(?!\d|[\s#-]*\d{3}\b)/gi;
+const doubleSetsIn = t => [...t.matchAll(DOUBLE_SET)].map(m => ['OP' + m[1], 'EB' + m[2]]);
 const setsIn = t => [...t.matchAll(SET_CODE)].map(m => (m[1] + m[2]).toUpperCase());
 const yearName = y => y + ' Anniversary';
 const yearsIn = p => [...new Set([...p.matchAll(/\b(\d{1,2}(?:st|nd|rd|th)) anniversary\b/g)].map(m => m[1]))];
@@ -211,7 +215,7 @@ function parsePrinting(given) {
   const text = String(given || '').trim();
   if (!text) return null;
   const p = plain(text).replace(/\bcs\b/g, 'championship');
-  const bare = text.replace(CARD_CODE, ' ');
+  const bare = text.replace(CARD_CODE, ' ').replace(DOUBLE_SET, 'OP$1'); // "OP14-EB04": EB04 alone could also be OP15-EB04
   const kinds = PRINTINGS.filter(k => k.re.test(p));
   let rest = plain(bare.replace(SET_CODE, ' ')).replace(/\bcs\b/g, 'championship');
   for (const y of yearsIn(p)) rest = rest.replace(y + ' anniversary', ' ');
@@ -313,7 +317,12 @@ function why(item, want) {
   if (want.language !== 'en' && !isLang(want.language, t, want.language)) return `does not say ${LANG_NAMES[want.language]}`;
   const fault = want.printing || want.version === 'promo' ? printingFault(t, want) : reprintFault(t, want);
   if (fault) return fault;
-  for (const set of setsIn(t)) {
+  // A double code fits when one half does. If a later set was asked for, it must be that one: OP15-EB04 is not the OP17 card.
+  const later = want.laterSets.length ? want.laterSets : want.sets;
+  for (const pair of doubleSetsIn(t)) {
+    if (want.sets.length && !pair.some(set => later.includes(set))) return `another set (${pair.join('-')})`;
+  }
+  for (const set of setsIn(t.replace(DOUBLE_SET, ' '))) {
     if (want.anyPrb && set.startsWith('PRB')) continue;
     if (want.sets.length && !want.sets.includes(set)) return `another set (${set})`;
   }
@@ -401,9 +410,10 @@ async function lookup(want) {
 
   // printSet/printName: the set a reprint came in, e.g. an OP05 SP card printed in OP06 "Wings of the Captain".
   const printSet = String(want.printSet || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
-  const sets = cm[1] === 'P' ? [] : [(cm[1] + cm[2]).toUpperCase(), printSet, ...(printing ? printing.sets : [])].filter(Boolean);
+  const laterSets = [printSet, ...(printing ? printing.sets : [])].filter(Boolean);
+  const sets = cm[1] === 'P' ? [] : [(cm[1] + cm[2]).toUpperCase(), ...laterSets];
   const rule = {
-    grade: g, gradeOk: gradeRule(g), language, version: want.version || '', sets, printName: String(want.printName || ''),
+    grade: g, gradeOk: gradeRule(g), language, version: want.version || '', sets, laterSets, printName: String(want.printName || ''),
     printing, promoCode: cm[1] === 'P', anyPrb: !!printing && !printing.sets.length && printing.kinds.some(k => k.name === 'Premium Booster')
   };
   const used = [], skipped = [];
